@@ -5031,9 +5031,12 @@ function renderTodo(){
   const open=TODO.list.filter(x=>!x.done),done=TODO.list.filter(x=>x.done&&(x.doneAt||'')>=cut).sort((a,b)=>(b.doneAt||'').localeCompare(a.doneAt||''));
   const oldDone=TODO.list.filter(x=>x.done).length;
   const isOpen=todoOpen();
+  // 每一列不同顏色（依加入順序輪流，顏色固定不會因勾選而跳動）、粗體；已完成的一律灰色劃線
+  const TODO_COLORS=['#1565C0','#C62828','#2E7D32','#6A1B9A','#E65100','#00838F','#AD1457','#5D4037'];
+  const colorOf=x=>TODO_COLORS[Math.max(0,TODO.list.findIndex(t=>t.id===x.id))%TODO_COLORS.length];
   const item=x=>`<div style="display:flex;align-items:flex-start;gap:8px;padding:4px 0;border-bottom:1px dashed #eee">
       <input type="checkbox" ${x.done?'checked':''} onchange="todoCheck('${x.id}',this.checked)" style="width:auto;margin:3px 0 0;cursor:pointer;accent-color:#2E7D32">
-      <span style="flex:1;font-size:14px;white-space:pre-wrap;${x.done?'text-decoration:line-through;color:#aaa':''}">${dueEsc(x.text)}</span>
+      <span style="flex:1;font-size:15px;font-weight:700;white-space:pre-wrap;${x.done?'text-decoration:line-through;color:#aaa;font-weight:400':'color:'+colorOf(x)}">${dueEsc(x.text)}</span>
       <span style="font-size:11px;color:#aaa;white-space:nowrap">${x.done&&x.doneAt?'完成 '+toTW(x.doneAt).slice(5,16):(x.at?toTW(x.at).slice(5,10):'')}</span>
       <a href="javascript:void(0)" onclick="todoDel('${x.id}')" style="color:#ccc;font-size:13px;text-decoration:none" title="刪除">✕</a></div>`;
   el.innerHTML=`<div class="card" style="padding:0.6rem 1rem;margin:0;border-left:4px solid #FFB300">
