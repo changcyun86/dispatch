@@ -124,6 +124,8 @@ textarea{resize:vertical;min-height:70px}
   </div>
 </div>
 <!-- 訂單管理 -->
+<!-- 管理員待辦事項（所有分頁上方；兩台電腦共用 system/adminTodos） -->
+<div id="todo-bar" style="max-width:1400px;margin:0 auto;padding:0.75rem 1.25rem 0"></div>
 <div id="pg-orders" class="page active">
   <div id="rs-note-orders" style="display:none;font-size:12px;color:#555;background:#FFF8E1;border:1px solid #FFE082;border-radius:8px;padding:6px 12px;margin-bottom:8px"></div>
   <div class="section-hdr">
@@ -5015,6 +5017,61 @@ window.deletePartLeave=async function(worker,date,id){
   if(!confirm(`刪除 ${worker} ${date} 的「${plText(x)}」？`))return;
   try{await db.collection('checkins').doc(`CI-${worker}-${date}`).update({partLeaves:(ci.partLeaves||[]).filter(p=>p.id!==id)});toast('已刪除');}
   catch(e){toast('刪除失敗：'+(e.message||e));}
+};
+// ══ 管理員待辦事項（2026/11）══════════════════════════════════════════
+// system/adminTodos {list:[{id,text,done,at,doneAt}]}：1 份文件，即時同步（兩台電腦都看得到）。
+// 已完成的劃線、排在下面，7 天後自動隱藏（資料保留到按「清除已完成」）。收合狀態記在這台電腦。
+window.TODO={list:[],ready:false};
+db.collection('system').doc('adminTodos').onSnapshot(s=>{TODO.list=s.exists?(s.data().list||[]):[];TODO.ready=true;renderTodo();},e=>console.warn('adminTodos',e));
+function todoOpen(){try{return localStorage.getItem('todo-open')!=='0';}catch(e){return true;}}
+window.todoToggleOpen=function(){try{localStorage.setItem('todo-open',todoOpen()?'0':'1');}catch(e){}renderTodo();};
+function renderTodo(){
+  const el=document.getElementById('todo-bar');if(!el)return;
+  const cut=new Date(Date.now()-7*864e5).toISOString();
+  const open=TODO.list.filter(x=>!x.done),done=TODO.list.filter(x=>x.done&&(x.doneAt||'')>=cut).sort((a,b)=>(b.doneAt||'').localeCompare(a.doneAt||''));
+  const oldDone=TODO.list.filter(x=>x.done).length;
+  const isOpen=todoOpen();
+  const item=x=>`<div style="display:flex;align-items:flex-start;gap:8px;padding:4px 0;border-bottom:1px dashed #eee">
+      <input type="checkbox" ${x.done?'checked':''} onchange="todoCheck('${x.id}',this.checked)" style="width:auto;margin:3px 0 0;cursor:pointer;accent-color:#2E7D32">
+      <span style="flex:1;font-size:14px;white-space:pre-wrap;${x.done?'text-decoration:line-through;color:#aaa':''}">${dueEsc(x.text)}</span>
+      <span style="font-size:11px;color:#aaa;white-space:nowrap">${x.done&&x.doneAt?'完成 '+toTW(x.doneAt).slice(5,16):(x.at?toTW(x.at).slice(5,10):'')}</span>
+      <a href="javascript:void(0)" onclick="todoDel('${x.id}')" style="color:#ccc;font-size:13px;text-decoration:none" title="刪除">✕</a></div>`;
+  el.innerHTML=`<div class="card" style="padding:0.6rem 1rem;margin:0;border-left:4px solid #FFB300">
+    <div style="display:flex;align-items:center;gap:8px;cursor:pointer;user-select:none" onclick="todoToggleOpen()">
+      <span style="color:#888;width:12px">${isOpen?'▼':'▶'}</span><b style="font-size:14px">📝 待辦事項</b>
+      <span style="font-size:12px;color:${open.length?'#E65100':'#aaa'}">${open.length?`${open.length} 項未完成`:'沒有未完成的事項'}</span>
+    </div>
+    ${isOpen?`<div style="margin-top:6px">
+      ${open.map(item).join('')}
+      <div style="display:flex;gap:6px;margin:6px 0 2px"><input id="todo-new" placeholder="新增待辦，按 Enter 加入" style="flex:1;margin:0" onkeydown="if(event.key==='Enter'&&!event.isComposing){event.preventDefault();todoAdd();}"><button class="btn btn-sm btn-primary" onclick="todoAdd()">加入</button></div>
+      ${done.length?`<div style="margin-top:6px">${done.map(item).join('')}</div>`:''}
+      ${oldDone?`<div style="text-align:right;margin-top:4px"><a href="javascript:void(0)" onclick="todoClearDone()" style="font-size:12px;color:#888">清除已完成（${oldDone}）</a></div>`:''}
+    </div>`:''}
+  </div>`;
+}
+async function todoSave(fn){
+  // 用 transaction 讀最新再改，兩台電腦同時操作也不會蓋掉對方
+  const ref=db.collection('system').doc('adminTodos');
+  try{await db.runTransaction(async tx=>{const sn=await tx.get(ref);const list=sn.exists?(sn.data().list||[]):[];tx.set(ref,{list:fn(list)});});}
+  catch(e){console.error(e);toast('待辦事項儲存失敗，請重試');}
+}
+window.todoAdd=function(){
+  const el=document.getElementById('todo-new');const text=(el.value||'').trim();if(!text)return;
+  const it={id:'T'+Date.now().toString(36)+Math.random().toString(36).slice(2,5),text,done:false,at:new Date().toISOString()};
+  el.value='';TODO.list=[...TODO.list,it];renderTodo();document.getElementById('todo-new')?.focus();
+  todoSave(l=>[...l,it]);
+};
+window.todoCheck=function(id,on){
+  const now=new Date().toISOString(),f=x=>x.id===id?{...x,done:!!on,doneAt:on?now:null}:x;
+  TODO.list=TODO.list.map(f);renderTodo();todoSave(l=>l.map(f));
+};
+window.todoDel=function(id){
+  const x=TODO.list.find(t=>t.id===id);if(!x||!confirm(`刪除「${x.text}」？`))return;
+  TODO.list=TODO.list.filter(t=>t.id!==id);renderTodo();todoSave(l=>l.filter(t=>t.id!==id));
+};
+window.todoClearDone=function(){
+  const n=TODO.list.filter(x=>x.done).length;if(!n||!confirm(`清除 ${n} 項已完成的待辦？`))return;
+  TODO.list=TODO.list.filter(x=>!x.done);renderTodo();todoSave(l=>l.filter(x=>!x.done));
 };
 // ── 請假審核 ──
 function renderLeaveApproval(){
