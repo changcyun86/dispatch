@@ -1606,14 +1606,23 @@ function dUsedFor(x,d){
 }
 // 第 2 道以後：卡片最上面一整條醒目色塊（和一般工單明顯分開）
 const ZH_NUM=['零','一','二','三','四','五','六','七','八','九','十'];
-function stepBarW(d){const s=dStep(d);if(s<2)return'';const e=t=>String(t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+function stepBarW(d){const s=dStep(d);if(!s)return'';const e=t=>String(t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
   const n=k=>ZH_NUM[k]||k,nm=d.stepName?'：'+e(d.stepName):'';
   const nmVi=d.stepNameVi?': '+e(d.stepNameVi):(d.stepName?': '+e(d.stepName):'');
+  const tot=d.stepCount||s;
+  // 第二階段以後：上面小字「第一階段已完成」，下面大字「請進行第二階段：倒角」
+  const pre=s===1?'':`<div style="font-size:13px;opacity:.9">第${n(s-1)}階段已完成 / Giai đoạn ${s-1} đã xong</div>`;
+  const zh=`請進行第${n(s)}階段${nm}`;
+  const vi=`Vui lòng làm giai đoạn ${s}${nmVi}`;
+  // 全部階段一覽：做完的、你這段、還沒到的
+  const chips=Array.from({length:tot},(_,i)=>{const k=i+1,me=k===s,doneB=k<s;
+    return`<span style="display:inline-block;padding:1px 8px;border-radius:10px;margin:2px 4px 0 0;font-size:12px;font-weight:700;${me?'background:#FFD54F;color:#4A148C':doneB?'background:rgba(255,255,255,.25);color:#fff':'background:rgba(255,255,255,.1);color:rgba(255,255,255,.6)'}">${doneB?'✓ ':''}${me?'👉 ':''}第${n(k)}階段${me?' / GĐ '+k:''}</span>`;}).join('');
   return`<div style="margin:-1.25rem -1.25rem 12px;padding:12px 1.25rem;background:#6A1B9A;color:#fff;border-radius:11px 11px 0 0;line-height:1.5">
-    <div style="font-size:16px;font-weight:700">第${n(s-1)}階段完成，請進行第${n(s)}階段${nm}</div>
-    <div style="font-size:16px;font-weight:700;margin-top:2px">Giai đoạn ${s-1} đã xong, vui lòng làm giai đoạn ${s}${nmVi}</div></div>`;}
-function stepTagW(d){const s=dStep(d);if(!s||s>=2)return'';const e=t=>String(t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-  return`<div style="margin:2px 0 4px"><span style="background:#EDE7F6;color:#4527A0;padding:2px 8px;border-radius:10px;font-size:12px;font-weight:700">🔧 第${ZH_NUM[s]||s}階段 / Giai đoạn ${s}${d.stepName?'：'+e(d.stepName):''}${d.stepNameVi?' / '+e(d.stepNameVi):''}</span></div>`;}
+    ${pre}<div style="font-size:17px;font-weight:700">${zh}</div>
+    <div style="font-size:16px;font-weight:700;margin-top:2px">${vi}</div>
+    <div style="margin-top:4px">${chips}</div>
+    <div style="font-size:12px;opacity:.9;margin-top:2px">共 ${tot} 個階段，你只做第${n(s)}階段 / Tổng ${tot} giai đoạn, bạn chỉ làm giai đoạn ${s}</div></div>`;}
+function stepTagW(d){return'';} // 第一階段也改用卡片最上面的色塊（stepBarW）
 // ── 工單主畫面 ──
 // 計算單張訂單剩餘可回報量（全域，供多處使用）
 // 2026/11：合併卡片的每人總量（groupQty）。同一次派工、同品名的其他派工（自己的）已回報多少，剩下多少可報
@@ -1628,6 +1637,26 @@ function myShareQty(list){
   const g=list.find(d=>d.groupQty>0);if(g)return g.groupQty;
   if(list.length===1){const d=list[0],o=orders.find(x=>x.id===d.orderId);if(o&&d.assignQty&&d.assignQty<o.qty)return d.assignQty;}
   return 0;
+}
+// 數量說明（2026/12）：員工常搞不清楚數字的意思 → 卡片上用一個大框寫清楚「你要做多少」
+// 有指定每人數量：你要做 N（每人各自）；沒指定、有別人一起做：N 人一起做、全部還有 X（不是每人 X）；只有自己：整張單還有 X 都是你的
+function qtyBoxHtml(list,remain){
+  const d0=list[0],k=dStep(d0),today=toTW(new Date().toISOString(),false);
+  const ids=[...new Set(list.map(d=>d.orderId))];
+  const ords=ids.map(id=>orders.find(o=>o.id===id)).filter(Boolean);
+  const total=ords.reduce((a,o)=>a+(o.qty||0),0)||list.reduce((a,d)=>a+(d.assignQty||0),0);
+  const left=ords.length?ords.reduce((a,o)=>a+Math.max(0,(o.qty||0)-dispatches.filter(x=>x.orderId===o.id).reduce((t,x)=>t+dUsedFor(x,d0),0)),0):remain;
+  const mates=new Set(dispatches.filter(x=>x.worker&&x.worker!==d0.worker&&ids.includes(x.orderId)&&dStep(x)===k&&(x.effectiveDate||toTW(x.createdAt,false))===today).map(x=>x.worker)).size;
+  const share=myShareQty(list);
+  let big,sub='',bg='#E8F5E9',c='#1B5E20';
+  if(share)big=`你要做 / Bạn cần làm：<b style="font-size:24px">${share}</b> 支`;
+  else if(mates){big=`${mates+1} 人一起做 / ${mates+1} người cùng làm<br>全部還有 / Còn tất cả：<b style="font-size:24px">${left}</b> 支`;bg='#FFF8E1';c='#8D6E00';}
+  else big=`全部還有 / Còn tất cả：<b style="font-size:24px">${left}</b> 支`;
+  // 分工：數量是「這一階段」的
+  if(k)sub=`這是第${ZH_NUM[k]||k}階段的數量 / Số lượng của giai đoạn ${k}`;
+  return`<div style="background:${bg};color:${c};border-radius:10px;padding:8px 12px;margin-bottom:6px;line-height:1.5">
+    <div style="font-size:15px;font-weight:700">${big}</div>${sub?`<div style="font-size:12px;font-weight:600">${sub}</div>`:''}</div>
+    <div style="font-size:12px;color:#888;line-height:1.6">訂單總數 / Tổng đơn：${total}　還沒做 / Còn lại：${left}　你最多可回報 / Tối đa：<b style="color:#185FA5">${remain}</b></div>`;
 }
 function myShareHtml(q){return`<div style="background:#E8F5E9;border-radius:6px;padding:2px 8px;display:inline-block;color:#1B5E20">你的派工量 / <span style="color:#558B2F">Phần của bạn</span>：<strong style="font-size:15px">${q}</strong> <span style="font-size:11px;color:#558B2F">（每人各自 / mỗi người）</span></div>`;}
 function getOrderRemain(o, excludeDispatchId){
@@ -1865,9 +1894,8 @@ function renderWorkerMain(){
           </div>
           ${stepTagW(d)}${coWorkHtml([d])}
           <div style="font-size:13px;color:#666;margin-bottom:12px;line-height:2">
-            ${myShareQty([d])?myShareHtml(myShareQty([d])):`<div>訂單總量 / <span style="color:#aaa">Tổng đơn hàng</span>：<strong>${o?o.qty:d.assignQty}</strong></div>`}
+            ${qtyBoxHtml([d],remain)}
             <div>單價 / <span style="color:#aaa">Đơn giá</span>：<strong>$${d.itemPrice}</strong>／件</div>
-            <div>目前可回報 / <span style="color:#aaa">Có thể báo cáo</span>：<strong style="color:#185FA5">${remain}</strong></div>
             ${dispNoteBox([d])}
           </div>
           <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;margin-bottom:8px">
@@ -1920,9 +1948,8 @@ function renderWorkerMain(){
           </div>
           ${stepTagW(first)}${coWorkHtml(list)}
           <div style="font-size:13px;color:#666;margin-bottom:10px;line-height:2">
-            ${gq?myShareHtml(gq):''}
+            ${qtyBoxHtml(list,totalRemain)}
             <div>單價 / <span style="color:#aaa">Đơn giá</span>：<strong>${prices.map(p=>'$'+p).join('、')}</strong>／件</div>
-            <div>目前可回報 / <span style="color:#aaa">Có thể báo cáo</span>：<strong style="color:#185FA5">${totalRemain}</strong></div>
             ${dispNoteBox(list)}
           </div>
           <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;margin-bottom:8px">

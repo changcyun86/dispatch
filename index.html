@@ -338,7 +338,7 @@ textarea{resize:vertical;min-height:70px}
       <div id="d-order-list" style="max-height:280px;overflow-y:auto;border:1px solid #e0e0e0;border-radius:8px;background:#fafafa;margin-top:4px"></div>
       <div id="d-order-info" style="font-size:12px;color:#888;margin-top:8px;line-height:1.8;background:#E3F2FD;border:1px solid #90CAF9;border-radius:8px;padding:8px 10px;display:none"></div>
       <label style="margin-top:12px">指派員工（可多選）</label>
-      <div id="d-worker-checks" onchange="prodDispatchEst();renderDispatchLog()" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:6px;margin-top:4px;max-height:150px;overflow-y:auto;padding:4px;border:1px solid #e0e0e0;border-radius:8px;background:#fafafa"></div>
+      <div id="d-worker-checks" onchange="prodDispatchEst();renderDispatchLog();dQtyHint()" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:6px;margin-top:4px;max-height:150px;overflow-y:auto;padding:4px;border:1px solid #e0e0e0;border-radius:8px;background:#fafafa"></div>
       <div id="d-est-combo" style="display:none;font-size:12px;color:#1565C0;margin-top:6px"></div>
       <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;margin-top:8px">
         <div>
@@ -348,13 +348,14 @@ textarea{resize:vertical;min-height:70px}
         </div>
         <div>
           <label>派工數量 <span style="color:#aaa;font-weight:400">（選填）</span></label>
-          <input type="number" id="d-assign-qty" min="1" placeholder="不填預設訂單剩餘" style="margin-top:4px" oninput="prodDispatchEst()">
+          <input type="number" id="d-assign-qty" min="1" placeholder="不填＝大家一起做完剩餘" style="margin-top:4px" oninput="prodDispatchEst();dQtyHint()">
         </div>
         <div>
           <label>工單順序 <span style="color:#aaa;font-weight:400">（選填）</span></label>
           <input type="number" id="d-sequence" min="1" placeholder="如：1、2、3" style="margin-top:4px">
         </div>
       </div>
+      <div id="d-qty-hint" style="display:none;font-size:13px;border-radius:8px;padding:6px 10px;margin-top:6px"></div>
       <div style="display:flex;align-items:center;gap:12px;margin-top:10px;flex-wrap:wrap;font-size:13px">
         <label style="display:flex;align-items:center;gap:6px;margin:0;cursor:pointer"><input type="checkbox" id="d-multiday" style="width:auto;margin:0" onchange="document.getElementById('d-maxdays-wrap').style.display=this.checked?'flex':'none'"> 多日工作</label>
         <span id="d-maxdays-wrap" style="display:none;align-items:center;gap:6px">天數上限 <input type="number" id="d-maxdays" min="2" value="2" style="width:70px;margin:0"> 天 <span style="color:#aaa;font-size:11px">（最多可按「還在做」上限減 1 次，最後一天必須回報數量）</span></span>
@@ -4004,7 +4005,7 @@ function updateSelectedInfo(){
   // 已取消勾選、但還留在區塊的訂單（訂單若已不存在就清掉）
   [...window._boxRemovedIds].forEach(id=>{if(!window.DB.orders.some(o=>o.id===id))window._boxRemovedIds.delete(id);});
   const removed=[...window._boxRemovedIds];
-  if(!ids.length&&!removed.length){info.style.display='none';prodDispatchEst();return;}
+  if(!ids.length&&!removed.length){info.style.display='none';prodDispatchEst();dQtyHint();return;}
   const shown=window.DB.orders.filter(o=>ids.includes(o.id)||removed.includes(o.id));
   // 群組：同品名+規格+單價 合併顯示；合計只算勾選的訂單
   const groups={};
@@ -4049,8 +4050,25 @@ function updateSelectedInfo(){
       </div>
       ${g.on?prodEstLine(g.name,g.spec,g.totalQty,'合計'):''}
     </div>`).join('');
-  prodDispatchEst();
+  prodDispatchEst();dQtyHint();
 }
+// 派工數量說明：派幾個人、每人要做多少，派之前先講清楚（員工端卡片也是同樣的說法）
+window.dQtyHint=function(){
+  const el=document.getElementById('d-qty-hint');if(!el)return;
+  const ws=[...document.querySelectorAll('#d-worker-checks input:checked')].map(c=>c.value);
+  const os=window.DB.orders.filter(o=>window._selectedOrderIds.has(o.id));
+  if(!ws.length||!os.length){el.style.display='none';return;}
+  const R=os.reduce((a,o)=>{const k=grpStepOf(grpKeyOfOrder(o),o),st=orderSteps(o);return a+(k&&st?stepLeft(o,k,st.length):Math.max(0,o.qty-((o.done||0)+(o.defect||0)+(o.shortage||0))));},0);
+  const q=parseInt(document.getElementById('d-assign-qty').value)||0,n=ws.length;
+  el.style.display='block';
+  if(q){el.style.background='#E8F5E9';el.style.color='#1B5E20';
+    el.innerHTML=`員工卡片會寫：<b>你要做 ${q} 支</b>（每人各自）。${n} 人合計 ${q*n}／剩餘 ${R}`+(q*n>R?`　<span style="color:#C62828">⚠ 合計超過剩餘，先回報的先算，最後的人可能做不到 ${q}</span>`:'');}
+  else if(n>1){el.style.background='#FFF8E1';el.style.color='#8D6E00';
+    const each=Math.ceil(R/n);
+    el.innerHTML=`沒填數量：員工卡片會寫「<b>${n} 人一起做，全部還有 ${R} 支</b>（不是每人 ${R}）」。
+      要每人各做一定數量，請填數量 <button class="btn btn-sm" style="margin-left:6px" onclick="document.getElementById('d-assign-qty').value=${each};prodDispatchEst();dQtyHint()">平均分配：每人 ${each}</button>`;}
+  else{el.style.background='#E3F2FD';el.style.color='#185FA5';el.innerHTML=`員工卡片會寫：<b>全部還有 ${R} 支</b>（只有他一個人做）`;}
+};
 window.createDispatch=async function(){
   const ids=[...window._selectedOrderIds];
   const selectedWorkers=Array.from(document.querySelectorAll('#d-worker-checks input:checked')).map(c=>c.value);
