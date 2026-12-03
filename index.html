@@ -4376,6 +4376,7 @@ function renderDispatchLog(){
 // 準備量 = min(當天派工的指派量最大值, 目前剩餘 + 當天派工已回報量)，回報後數字不會變少。
 // 多日工作延續中的另外列出、不計入。只用已載入的資料。
 let _prepData=null;
+function prepSortKey(d){const n=d.sequence||d.priority||99;return String(n).padStart(3,'0')+'|'+(d.createdAt||'');}
 function buildPrepList(date,worker,kw){
   const allDay=window.DB.dispatches.filter(d=>dispWorkDate(d)===date);
   let ds=allDay;
@@ -4398,14 +4399,17 @@ function buildPrepList(date,worker,kw){
       if(!isFinite(need))need=rem+repToday;
     }else need=Math.max(...list.map(d=>d.assignQty||0));
     const k=name+'||'+spec;
-    const g=groups[k]=groups[k]||{name,spec,total:0,orders:[]};
+    const g=groups[k]=groups[k]||{name,spec,total:0,orders:[],sk:null};
     g.total+=need;
+    // 派工順序：工單順序／排列順序（①②③）的號碼優先，再依派工時間；整組取最前面的那筆
+    const sk=list.map(prepSortKey).sort()[0];
+    if(g.sk===null||sk<g.sk)g.sk=sk;
     const workers=list.slice().sort((a,b)=>(a.sequence||99)-(b.sequence||99)||(a.worker||'').localeCompare(b.worker||''))
       .map(d=>d.worker+(d.sequence?`（第 ${d.sequence} 張）`:''));
-    g.orders.push({no:(o&&o.orderno)||f.orderNo||oid,date:o?o.date:'',need,workers:[...new Set(workers)]});
+    g.orders.push({no:(o&&o.orderno)||f.orderNo||oid,date:o?o.date:'',need,workers:[...new Set(workers)],sk});
   });
-  const gl=Object.values(groups).sort((a,b)=>(a.name+a.spec).localeCompare(b.name+b.spec,'zh-Hant'));
-  gl.forEach(g=>g.orders.sort((a,b)=>(a.date||'').localeCompare(b.date||'')));
+  const gl=Object.values(groups).sort((a,b)=>a.sk.localeCompare(b.sk)||(a.name+a.spec).localeCompare(b.name+b.spec,'zh-Hant'));
+  gl.forEach(g=>g.orders.sort((a,b)=>a.sk.localeCompare(b.sk)||(a.date||'').localeCompare(b.date||'')));
   // 多日工作延續中（只有今天看得到）
   let cont=[];
   if(date===twToday()){
@@ -4429,8 +4433,8 @@ function renderPrepList(date,worker,kw){
   const sub=document.getElementById('prep-sub');
   if(sub)sub.textContent=`${dispWdLabel(date)}${P.gl.length?`　共 ${P.gl.length} 項`:''}${worker||kw?'（已套用上方篩選）':''}`;
   if(!P.gl.length&&!P.cont.length){el.innerHTML='<div style="color:#aaa;padding:0.75rem 0">這天沒有派工，不需備料</div>';return;}
-  el.innerHTML=P.gl.map(g=>`<div style="padding:8px 0;border-bottom:1px solid #f5f5f5">
-      <div><b>${g.name}</b>${g.spec?` <span style="color:#888">${g.spec}</span>`:''}　需準備 <b style="color:#185FA5;font-size:15px">${g.total}</b> 件</div>
+  el.innerHTML=`<div style="font-size:11px;color:#999;margin-bottom:2px">依派工順序排列（有工單順序或 ①②③ 的照號碼，其他照派工時間）</div>`+P.gl.map((g,i)=>`<div style="padding:8px 0;border-bottom:1px solid #f5f5f5">
+      <div><span style="display:inline-block;min-width:22px;color:#185FA5;font-weight:700">${i+1}.</span><b>${g.name}</b>${g.spec?` <span style="color:#888">${g.spec}</span>`:''}　需準備 <b style="color:#185FA5;font-size:15px">${g.total}</b> 件</div>
       ${g.orders.map(x=>`<div style="font-size:12px;color:#666;padding-left:14px">${x.no}${x.date?`（${x.date.slice(5).replace('-','/')} 收單）`:''} ${x.need} 件　→ ${x.workers.join('、')}</div>`).join('')}
     </div>`).join('')+
     (P.cont.length?`<div style="margin-top:8px;font-size:12px;color:#1565C0"><b>多日工作延續中</b>（物料應已備妥，不計入）</div>`+
@@ -4503,7 +4507,7 @@ window.printPrepList=function(){
   const P=_prepData;
   if(!P||(!P.gl.length&&!P.cont.length))return alert('這天沒有需要備料的派工');
   const esc=x=>String(x??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-  const rows=P.gl.map(g=>`<tr><td class="ck">☐</td><td><b>${esc(g.name)}</b></td><td>${esc(g.spec)||'-'}</td><td class="num"><b>${g.total}</b></td>
+  const rows=P.gl.map((g,i)=>`<tr><td class="ck">☐</td><td>${i+1}. <b>${esc(g.name)}</b></td><td>${esc(g.spec)||'-'}</td><td class="num"><b>${g.total}</b></td>
     <td>${g.orders.map(x=>`${esc(x.no)}${x.date?`（${x.date.slice(5).replace('-','/')} 收單）`:''} ${x.need} 件 → ${esc(x.workers.join('、'))}`).join('<br>')}</td></tr>`).join('');
   const cont=P.cont.length?`<h3>多日工作延續中（不計入）</h3><table><tr><th>品名</th><th>規格</th><th>訂單號</th><th>員工</th></tr>${P.cont.map(c=>`<tr><td>${esc(c.name)}</td><td>${esc(c.spec)||'-'}</td><td>${esc(c.no)}</td><td>${esc(c.worker)}</td></tr>`).join('')}</table>`:'';
   const w=window.open('','_blank','width=900,height=700');
