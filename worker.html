@@ -374,6 +374,9 @@ function toast(msg){const t=document.getElementById('toast');t.textContent=msg;t
 // ══ 公告 ══（system/announcements，一份文件；每次打開多讀 1 次）
 let announcements=[];
 db.collection('system').doc('announcements').onSnapshot(s=>{announcements=s.exists?s.data().list||[]:[];renderAnnouncements();},()=>{});
+// 一次只看一張工單（管理端設定；沒有設定＝開啟）
+window._oneByOne=true;
+db.collection('system').doc('workerFlow').onSnapshot(s=>{const v=!(s.exists&&s.data().oneByOne===false);if(v!==window._oneByOne){window._oneByOne=v;try{if(currentWorker)renderWorkerMain();}catch(e){}}},()=>{});
 function annEsc(t){return String(t||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
 function myAnnouncements(){
   if(!currentWorker)return[];
@@ -892,17 +895,17 @@ if(SHARED)_shTimer=setInterval(()=>{
 },3000);
 // 上班打卡後：今日工單 → 確認 → 自動登出
 async function sharedAfterCheckin(){
-  window._myPendingNow=[];
+  window._myPendingNow=[];window._myVisibleNow=null;
   const t0=Date.now();
   while(!hasTodayAccess()&&Date.now()-t0<8000)await new Promise(r=>setTimeout(r,300));
   try{renderWorkerMain();}catch(e){}
-  const list=window._myPendingNow||[];
+  const list=window._myVisibleNow||window._myPendingNow||[];
   const esc=t=>String(t??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
   const groups=[];const gk={};
   list.forEach(d=>{const k=d.isMerged?`${d.batchId}||${d.groupName||d.orderName}`:d.id;if(!gk[k]){gk[k]=[];groups.push(gk[k]);}gk[k].push(d);});
   const today=toTW(new Date().toISOString(),false);
   const todayAll=dispatches.filter(d=>d.worker===currentWorker&&(d.effectiveDate||toTW(d.createdAt,false))===today&&!((d.doneQty||0)+(d.defectQty||0)+(d.shortageQty||0)));
-  const more=todayAll.length>list.length;
+  const more=todayAll.length>list.length||(window._lockedGroups||[]).length>0;
   const qtyOf=g=>{const s=myShareQty(g);if(s)return s;return g.reduce((a,d)=>{const o=orders.find(x=>x.id===d.orderId);return a+(o?getOrderRemain(o,d.id):(d.assignQty||0));},0);};
   window._shSnap=groups.map(g=>{const d=g[0];return{ids:g.map(x=>x.id),name:d.groupName||d.orderName||'',spec:d.orderSpec||'',qty:qtyOf(g),n:g.length,
     ...(dStep(d)?{step:d.step,stepName:d.stepName||'',...(d.stepNameVi?{stepNameVi:d.stepNameVi}:{})}:{}),...(String(d.note||'').trim()?{note:String(d.note).trim()}:{}),...(d.multiDay?{multiDay:true}:{})};});
@@ -914,7 +917,7 @@ async function sharedAfterCheckin(){
   sharedOverlay(`<div style="font-size:18px;font-weight:700;color:#185FA5;margin-bottom:2px">📋 今日工單 / Công việc hôm nay</div>
     <div style="font-size:13px;color:#888;margin-bottom:10px">${esc(currentWorker)}</div>
     ${rows||`<div style="text-align:center;color:#888;padding:18px 0;font-size:15px">目前沒有工單，請稍後再登入查看<br>Chưa có việc, vui lòng đăng nhập lại sau</div>`}
-    ${more&&rows?`<div style="font-size:13px;color:#1565C0;margin-bottom:8px">完成後會出現下一張工單 / Làm xong sẽ hiện việc tiếp theo</div>`:''}
+    ${more&&rows?`<div style="font-size:13px;color:#1565C0;margin-bottom:8px">後面還有排定的工單 / Còn việc đã xếp</div>`:''}
     <button class="btn btn-primary" style="width:100%;padding:14px;font-size:17px" onclick="sharedConfirm()">${rows?'確認工單 / Xác nhận':'確定 / OK'}</button>`);
 }
 window.sharedConfirm=async function(){
@@ -929,7 +932,7 @@ window.sharedConfirm=async function(){
 function sharedAfterReport(){
   setTimeout(()=>{
     try{renderWorkerMain();}catch(e){}
-    const n=(window._myPendingNow||[]).length;
+    const n=(window._myPendingNow||[]).length+(window._incompleteGroups||[]).length;
     if(!n)sharedCountdown('已全部回報 / Đã báo cáo xong',3);
     else toast(`還有 ${n} 張待回報 / Còn ${n} việc chưa báo`);
   },1500);
@@ -1650,10 +1653,11 @@ function qtyBoxHtml(list,remain){
   const share=myShareQty(list);
   let big,sub='',bg='#E8F5E9',c='#1B5E20';
   if(share)big=`你要做 / Bạn cần làm：<b style="font-size:24px">${share}</b> 支`;
-  else if(mates){big=`${mates+1} 人一起做 / ${mates+1} người cùng làm<br>全部還有 / Còn tất cả：<b style="font-size:24px">${left}</b> 支`;bg='#FFF8E1';c='#8D6E00';}
+  else if(mates){big=`${mates+1} 人一起做 / ${mates+1} người cùng làm<br>全部還有 / Còn tất cả：<b style="font-size:24px">${left}</b> 支`;bg='#FFF8E1';c='#8D6E00';
+    if(window._oneByOne!==false)sub=`⚠ 完成後請馬上回報數量，否則會影響其他人的工單顯示<br>Làm xong hãy báo cáo số lượng ngay, nếu không sẽ ảnh hưởng việc của người khác`;}
   else big=`全部還有 / Còn tất cả：<b style="font-size:24px">${left}</b> 支`;
   // 分工：數量是「這一階段」的
-  if(k)sub=`這是第${ZH_NUM[k]||k}階段的數量 / Số lượng của giai đoạn ${k}`;
+  if(k)sub=(sub?sub+'<br>':'')+`這是第${ZH_NUM[k]||k}階段的數量 / Số lượng của giai đoạn ${k}`;
   return`<div style="background:${bg};color:${c};border-radius:10px;padding:8px 12px;margin-bottom:6px;line-height:1.5">
     <div style="font-size:15px;font-weight:700">${big}</div>${sub?`<div style="font-size:12px;font-weight:600">${sub}</div>`:''}</div>
     <div style="font-size:12px;color:#888;line-height:1.6">訂單總數 / Tổng đơn：${total}　還沒做 / Còn lại：${left}　你最多可回報 / Tối đa：<b style="color:#185FA5">${remain}</b></div>`;
@@ -1854,7 +1858,10 @@ function renderWorkerMain(){
   if(currentTab!=='pending')return;
   renderDrinkNotice(myPending.length);
   const tasks=document.getElementById('wm-tasks');
-  if(!myPending.length){tasks.innerHTML='<div class="card" style="text-align:center;color:#aaa;padding:2rem">✓ 目前沒有待辦工單<br>Không có công việc chờ xử lý</div>'+previewHtml();return;}
+  // 一次只看一張：今天回報過、但還沒做完的工單（例如要做 500 只回報 100）→ 先補報做完，後面的工單才會出現
+  const _incomplete=window._oneByOne!==false?todayIncompleteGroups(myAll,twToday):[];
+  window._incompleteGroups=_incomplete;
+  if(!myPending.length&&!_incomplete.length){tasks.innerHTML='<div class="card" style="text-align:center;color:#aaa;padding:2rem">✓ 目前沒有待辦工單<br>Không có công việc chờ xử lý</div>'+previewHtml();return;}
   // ── 待辦工單顯示 ──
 
   // 同 batchId + 同品名 + 同員工的 dispatch 群組化
@@ -1882,8 +1889,15 @@ function renderWorkerMain(){
     arr.forEach(x=>{if(x.p){rank++;x.g._rank=rank;}else x.g._rank=0;});
     return arr.map(x=>x.g);
   }
+  // 一次只看一張（system/workerFlow.oneByOne，預設開）：「不用依序」的直接顯示，其餘只顯示排最前面的一張，回報後才出現下一張
+  const _allGroups=sortPendingGroups(groupPendingByBatch(myPending));
+  const _isFree=g=>g.some(d=>d.freeOrder);
+  const _lockable=_allGroups.filter(g=>!_isFree(g));
+  window._lockedGroups=window._oneByOne!==false?(_incomplete.length?_lockable:_lockable.slice(1)):[];
+  const _shown=_allGroups.filter(g=>!window._lockedGroups.includes(g));
+  window._myVisibleNow=_shown.flat();
   tasks.innerHTML=(()=>{
-    const groups=sortPendingGroups(groupPendingByBatch(myPending));
+    const groups=_shown;
     return groups.map(group=>{
       if(group.length===1){
         // 單筆工單
@@ -1891,7 +1905,7 @@ function renderWorkerMain(){
         const o=orders.find(x=>x.id===d.orderId);
         const remain=o?getOrderRemain(o,d.id):Math.max(0,d.assignQty);
         return`<div class="card"${group._rank?' style="border:2px solid #1565C0"':''}>
-          ${stepBarW(d)}${prioHead(group._rank)}${seqHead([d])}${startBar([d])}${untilBar([d])}
+          ${stepBarW(d)}${prioHead(group._rank)}${seqHead([d])}${oneHead(group)}${startBar([d])}${untilBar([d])}
           <div style="display:flex;justify-content:space-between;margin-bottom:8px">
             <div><span style="font-weight:600;font-size:15px">${d.orderName}</span>${d.orderSpec?` <span style="color:#aaa;font-size:12px">${d.orderSpec}</span>`:''}</div>
             <span style="font-size:11px;color:#888">${d.orderNo||''}</span>
@@ -1945,7 +1959,7 @@ function renderWorkerMain(){
               <input type="number" id="g${k}-${gid}" min="0" value="0" inputmode="numeric" oninput="grpUpdate('g','${gid}')">
             </div>`;
         return`<div class="card" data-grp="g${gid}" data-ids="${list.map(d=>d.id).join(',')}"${group._rank?' style="border:2px solid #1565C0"':''}>
-          ${stepBarW(first)}${prioHead(group._rank)}${seqHead(list)}${startBar(list)}${untilBar(list)}
+          ${stepBarW(first)}${prioHead(group._rank)}${seqHead(list)}${oneHead(group)}${startBar(list)}${untilBar(list)}
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
             <div><span style="font-weight:600;font-size:15px">${first.orderName}</span>${first.orderSpec?` <span style="color:#aaa;font-size:12px">${first.orderSpec}</span>`:''}</div>
             <span style="font-size:11px;background:#E3F2FD;color:#185FA5;padding:2px 8px;border-radius:12px">合併 ${list.length} 張 / Gộp ${list.length}</span>
@@ -1977,9 +1991,10 @@ function renderWorkerMain(){
       }
     }).join('');
   })();
+  if(_incomplete.length)tasks.insertAdjacentHTML('afterbegin',_incomplete.map(incompleteCardHtml).join(''));
   tasks.insertAdjacentHTML('beforeend',seqNextHtml()+previewHtml());
-  if((window._seqInfo||{}).total>1&&!window._hasPrio)tasks.insertAdjacentHTML('afterbegin','<div style="background:#EDE7F6;color:#4527A0;border-radius:8px;padding:8px 12px;margin-bottom:10px;font-size:14px;font-weight:700;text-align:center">🔢 今天的工單要照順序做：第 1 張做完回報，才會出現第 2 張<br><span style="font-size:12px">Hôm nay làm theo thứ tự: báo cáo xong việc 1 mới hiện việc 2</span></div>');
-  if(window._hasPrio)tasks.insertAdjacentHTML('afterbegin','<div style="background:#E3F2FD;color:#1565C0;border-radius:8px;padding:8px 12px;margin-bottom:10px;font-size:14px;font-weight:700;text-align:center">請依順序加工 ①→②→③<br><span style="font-size:12px">Hãy làm theo thứ tự ①→②→③</span></div>');
+  if((window._seqInfo||{}).total>1&&!(window._lockedGroups||[]).length&&!window._hasPrio)tasks.insertAdjacentHTML('afterbegin','<div style="background:#EDE7F6;color:#4527A0;border-radius:8px;padding:8px 12px;margin-bottom:10px;font-size:14px;font-weight:700;text-align:center">🔢 今天的工單要照順序做<br><span style="font-size:12px">Hôm nay làm theo thứ tự</span></div>');
+  if(window._hasPrio&&!(window._lockedGroups||[]).length)tasks.insertAdjacentHTML('afterbegin','<div style="background:#E3F2FD;color:#1565C0;border-radius:8px;padding:8px 12px;margin-bottom:10px;font-size:14px;font-weight:700;text-align:center">請依順序加工 ①→②→③<br><span style="font-size:12px">Hãy làm theo thứ tự ①→②→③</span></div>');
 }
 
 
@@ -2062,18 +2077,82 @@ function seqHead(list){
   const S=window._seqInfo||{},tot=Math.max(S.total||0,d.sequence),more=(S.hidden||[]).length;
   return`<div style="display:flex;align-items:center;gap:8px;margin:-2px 0 8px;flex-wrap:wrap">
     <span style="background:#4527A0;color:#fff;border-radius:14px;padding:2px 12px;font-size:15px;font-weight:700">第 ${d.sequence} 張 / Việc ${d.sequence}${tot>1?`　（共 ${tot} 張 / ${tot} việc）`:''}</span>
-    ${more?`<span style="font-size:12px;color:#4527A0;font-weight:600">回報後才會出現下一張 / Báo cáo xong mới hiện việc tiếp</span>`:''}</div>`;
+</div>`;
 }
+// 做完了沒：這張（這個人、這道工序）還有沒有剩。有指定每人數量 → 自己回報到那個數量；
+// 沒指定 → 整張訂單（這道工序）大家都做完。訂單已經沒有剩餘（含強制完成）也算做完。
+function grpComplete(g){
+  const d0=g[0];
+  const ids=[...new Set(g.map(d=>d.orderId))];
+  const ords=ids.map(id=>orders.find(o=>o.id===id)).filter(Boolean);
+  if(!ords.length)return true;
+  if(ords.every(o=>o.forceDone||o.closed))return true;
+  const left=ords.reduce((a,o)=>a+Math.max(0,(o.qty||0)-dispatches.filter(x=>x.orderId===o.id).reduce((t,x)=>t+dUsedFor(x,d0),0)),0);
+  if(left<=0)return true;
+  const share=myShareQty(g);
+  const rep=g.reduce((a,d)=>a+(d.doneQty||0)+(d.defectQty||0)+(d.shortageQty||0),0);
+  return!!share&&rep>=share;
+}
+function todayIncompleteGroups(myAll,today){
+  const wd=d=>d.effectiveDate||toTW(d.createdAt,false);
+  const rep=myAll.filter(d=>!d.freeOrder&&((d.doneQty||0)+(d.defectQty||0)+(d.shortageQty||0)>0||d.groupReportedAt)
+    &&wd(d)<=today&&(wd(d)===today||(d.lastReportAt&&toTW(d.lastReportAt,false)===today)));
+  const gm=[],gk={};
+  rep.forEach(d=>{const k=d.isMerged?`${d.batchId}||${d.groupName||d.orderName}`:d.id;if(!gk[k]){gk[k]=[];gm.push(gk[k]);}gk[k].push(d);});
+  return gm.filter(g=>!grpComplete(g));
+}
+function incompleteCardHtml(g){
+  const d=g[0],esc=x=>String(x??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+  const rep=g.reduce((a,x)=>a+(x.doneQty||0)+(x.defectQty||0)+(x.shortageQty||0),0),share=myShareQty(g);
+  const single=g.length===1&&!d.isMerged;
+  return`<div class="card" style="border:2px solid #E65100">
+    ${stepBarW(d)}
+    <div style="font-size:15px;font-weight:700;color:#E65100;margin-bottom:4px">⚠ 這張還沒做完 / Việc này chưa xong</div>
+    <div style="font-size:16px;font-weight:600">${esc(d.groupName||d.orderName)} <span style="color:#888;font-size:13px">${esc(d.orderSpec||'')}</span></div>
+    <div style="font-size:14px;margin:4px 0 8px">已回報 / Đã báo：<b>${rep}</b>${share?`　要做 / Cần làm：<b>${share}</b>`:'　（整張單還沒做完 / Đơn chưa xong）'}</div>
+    ${share?'':`<div style="font-size:13px;font-weight:700;color:#8D6E00;background:#FFF8E1;border-radius:8px;padding:6px 10px;margin-bottom:8px">⚠ 完成後請馬上回報數量，否則會影響其他人的工單顯示<br>Làm xong hãy báo cáo số lượng ngay, nếu không sẽ ảnh hưởng việc của người khác</div>`}
+    ${single?`<div style="font-size:13px;color:#555;margin-bottom:4px">這次再補回報 / Báo thêm lần này：</div>
+      <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;align-items:end">
+        <div><div style="font-size:12px;color:#888">完成 / Hoàn thành</div><input type="number" min="0" id="ad-${d.id}" value="0" style="width:100%;box-sizing:border-box"></div>
+        <div><div style="font-size:12px;color:#888">不良 / Hàng lỗi</div><input type="number" min="0" id="af-${d.id}" value="0" style="width:100%;box-sizing:border-box"></div>
+        <div><div style="font-size:12px;color:#888">來料不足 / Thiếu NVL</div><input type="number" min="0" id="as-${d.id}" value="0" style="width:100%;box-sizing:border-box"></div>
+      </div>
+      <button class="btn btn-primary" style="width:100%;margin-top:10px;padding:12px;font-size:14px" onclick="submitAddRpt('${d.id}')">補回報 / Báo cáo thêm</button>`
+    :`<button class="btn btn-primary" style="width:100%;padding:12px;font-size:14px" onclick="switchTab('history')">到加工記錄補回報 / Vào lịch sử để báo thêm</button>`}
+  </div>`;
+}
+// 補回報：在原本回報的數量上再加
+window.submitAddRpt=async function(id){
+  if(_submitting.has(id))return;
+  const d=dispatches.find(x=>x.id===id);if(!d)return;
+  const v=k=>Math.max(0,parseInt(document.getElementById(k+id)?.value)||0);
+  const add={done:v('ad-'),def:v('af-'),sho:v('as-')};
+  if(!add.done&&!add.def&&!add.sho)return toast('請填數量 / Nhập số lượng');
+  _submitting.add(id);setSS('syncing');
+  try{
+    const updated={...d,doneQty:(d.doneQty||0)+add.done,defectQty:(d.defectQty||0)+add.def,shortageQty:(d.shortageQty||0)+add.sho,
+      status:'回報中',needConfirm:true,lastReportAt:new Date().toISOString()};
+    await writeReports([updated]);
+    setSS('ok');toast('補回報成功 / Báo cáo thêm thành công ✓');
+    logReportEvent([d],'report',add);
+    autoClockOut();
+  }catch(e){setSS('err');(e&&e.overQty?alert:toast)(e&&e.overQty?e.message:'回報失敗，請重試 / Thất bại, thử lại');}
+  finally{_submitting.delete(id);}
+};
+function oneHead(group){
+  if(!(window._lockedGroups||[]).length)return'';
+  if(group.some(d=>d.freeOrder))return`<div style="font-size:12px;color:#00695C;font-weight:600;margin:-2px 0 8px">🔓 這張可以直接做 / Việc này làm ngay được</div>`;
+  if(group._rank||group[0].sequence)return'';
+  return`<div style="display:flex;align-items:center;gap:8px;margin:-2px 0 8px;flex-wrap:wrap"><span style="background:#00695C;color:#fff;border-radius:14px;padding:2px 12px;font-size:15px;font-weight:700">👉 現在做這張 / Làm việc này</span></div>`;
+}
+// 還沒輪到的工單：只告訴員工「已排定、還有幾張」，品名和數量要等回報上面這張後才看得到
 function seqNextHtml(){
-  const H=(window._seqInfo||{}).hidden||[];if(!H.length)return'';
-  const gm=[];const gk={};
-  H.forEach(d=>{const k=d.isMerged?`${d.batchId}||${d.groupName||d.orderName}`:d.id;if(!gk[k]){gk[k]=[];gm.push(gk[k]);}gk[k].push(d);});
-  const esc=x=>String(x??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-  return`<div style="margin:4px 0 14px;padding:10px 12px;border:1px dashed #B39DDB;border-radius:10px;background:#FAF8FF">
-    <div style="font-size:14px;font-weight:700;color:#4527A0;margin-bottom:4px">⏭ 接下來 / Việc tiếp theo（照順序 / theo thứ tự）</div>
-    ${gm.map(g=>{const d=g[0],q=myShareQty(g);
-      return`<div style="font-size:13px;color:#666;padding:3px 0">🔒 <b>第 ${d.sequence} 張 / Việc ${d.sequence}</b>　${esc(d.groupName||d.orderName)} <span style="color:#aaa">${esc(d.orderSpec||'')}</span>${q?`　${q} 支`:''}${dStep(d)?`　<span style="color:#6A1B9A">第${ZH_NUM[d.step]||d.step}階段</span>`:''}</div>`;}).join('')}
-    <div style="font-size:11px;color:#999;margin-top:2px">前一張回報後就會出現，現在還不能回報 / Chưa báo cáo được</div></div>`;
+  const H=[...(window._lockedGroups||[]).flat(),...((window._seqInfo||{}).hidden||[])];if(!H.length)return'';
+  const n=new Set(H.map(d=>d.isMerged?`${d.batchId}||${d.groupName||d.orderName}`:d.id)).size;
+  return`<div style="margin:4px 0 14px;padding:12px;border:1px dashed #B39DDB;border-radius:10px;background:#FAF8FF;text-align:center">
+    <div style="font-size:15px;font-weight:700;color:#4527A0">🔒 已排定下一張工單（還有 ${n} 張）</div>
+    <div style="font-size:13px;font-weight:600;color:#4527A0">Đã xếp việc tiếp theo (còn ${n} việc)</div>
+</div>`;
 }
 function prioHead(rank){
   if(!rank)return'';

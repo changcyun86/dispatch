@@ -357,6 +357,7 @@ textarea{resize:vertical;min-height:70px}
       </div>
       <div id="d-qty-hint" style="display:none;font-size:13px;border-radius:8px;padding:6px 10px;margin-top:6px"></div>
       <div style="display:flex;align-items:center;gap:12px;margin-top:10px;flex-wrap:wrap;font-size:13px">
+        <label style="display:flex;align-items:center;gap:6px;margin:0;cursor:pointer;color:#00695C" title="員工一次只看到一張工單時，勾這個的工單會直接顯示、不用等前一張回報"><input type="checkbox" id="d-free-order" style="width:auto;margin:0"> 🔓 不用依序（直接顯示）</label>
         <label style="display:flex;align-items:center;gap:6px;margin:0;cursor:pointer"><input type="checkbox" id="d-multiday" style="width:auto;margin:0" onchange="document.getElementById('d-maxdays-wrap').style.display=this.checked?'flex':'none'"> 多日工作</label>
         <span id="d-maxdays-wrap" style="display:none;align-items:center;gap:6px">天數上限 <input type="number" id="d-maxdays" min="2" value="2" style="width:70px;margin:0"> 天 <span style="color:#aaa;font-size:11px">（最多可按「還在做」上限減 1 次，最後一天必須回報數量）</span></span>
         <span style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">▶ 幾點開始 <span id="d-start-time-box"></span></span>
@@ -627,6 +628,11 @@ textarea{resize:vertical;min-height:70px}
 
 <!-- 設定 -->
 <div id="pg-settings" class="page">
+  <div class="card" style="margin-bottom:0.75rem">
+    <div class="card-title" style="margin:0 0 6px">🔒 員工工單顯示</div>
+    <label style="display:flex;align-items:center;gap:8px;margin:0;cursor:pointer;font-size:14px"><input type="checkbox" id="wf-one" style="width:auto;margin:0" onchange="wfSave(this.checked)"> 員工一次只看到一張工單，回報數量後才出現下一張</label>
+    <div style="font-size:12px;color:#888;margin-top:4px">回報完成、不良或來料不足都算回報；多日工作按「還在做」不算。派工時勾「🔓 不用依序」或品名資料庫設定的，直接顯示。</div>
+  </div>
   <div class="card" style="margin-bottom:0.75rem">
     <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
       <div class="card-title" style="margin:0">📢 公告</div>
@@ -3263,7 +3269,7 @@ window.confirmAddWorkersGroup=async function(gi){
   const ords=orderIds.map(id=>window.DB.orders.find(o=>o.id===id)).filter(Boolean).sort((a,b)=>(a.date||'').localeCompare(b.date||''));
   if(!ords.length)return alert('找不到這組的訂單資料');
   const now=new Date().toISOString();
-  const keep={};['effectiveDate','sequence','note','multiDay','maxDays','startTime','untilTime','untilMust','preview','priority','isReDispatch','step','stepCount','stepName','stepNameVi'].forEach(k=>{if(base[k]!==undefined&&base[k]!==null&&base[k]!=='')keep[k]=base[k];});
+  const keep={};['effectiveDate','sequence','note','multiDay','maxDays','startTime','untilTime','untilMust','preview','priority','isReDispatch','step','stepCount','stepName','stepNameVi','freeOrder'].forEach(k=>{if(base[k]!==undefined&&base[k]!==null&&base[k]!=='')keep[k]=base[k];});
   {const ed=document.getElementById('addg-date')?.value;keep.effectiveDate=/^\d{4}-\d{2}-\d{2}$/.test(ed||'')?ed:(keep.effectiveDate||toTW(now,false));}
   setSS('syncing');
   try{
@@ -4091,6 +4097,7 @@ window.createDispatch=async function(){
   const assignQtyInput=document.getElementById('d-assign-qty').value;
   const customAssignQty=assignQtyInput?parseInt(assignQtyInput):null;
   const multiDay=!!document.getElementById('d-multiday')?.checked;
+  const freeAll=!!document.getElementById('d-free-order')?.checked; // 不用依序：員工直接看到（品名資料庫設定的也算）
   const maxDays=parseInt(document.getElementById('d-maxdays')?.value)||0;
   if(multiDay&&maxDays<2)return alert('多日工作的天數上限至少 2 天');
   const multiFields=multiDay?{multiDay:true,maxDays}:{}; // 沒勾多日：不新增任何欄位，與原本相同
@@ -4152,7 +4159,8 @@ window.createDispatch=async function(){
           doneQty:0,defectQty:0,shortageQty:0,
           note,effectiveDate,sequence,status:'待完成',createdAt:now,
           ...multiFields,
-          ...prioField
+          ...prioField,
+          ...(freeAll||(lookupProductBySpec(g.name,g.spec)||{}).freeOrder?{freeOrder:true}:{})
         });
       }
     }
@@ -4163,6 +4171,7 @@ window.createDispatch=async function(){
   document.getElementById('d-assign-qty').value='';
   dUntilInit();{const um=document.getElementById('d-until-must');if(um)um.checked=false;}
   {const pv=document.getElementById('d-preview');if(pv)pv.checked=false;}dPreviewVis();
+  {const fo=document.getElementById('d-free-order');if(fo)fo.checked=false;}
   {const md=document.getElementById('d-multiday');if(md){md.checked=false;document.getElementById('d-maxdays-wrap').style.display='none';document.getElementById('d-maxdays').value='2';}}
   const today=toTW(new Date().toISOString(),false);
   document.getElementById('d-effective-date').value=today;dPreviewVis();
@@ -4729,6 +4738,7 @@ window.confirmAddWorkers=async function(orderId){
       id:genId('D'),orderId,orderName:o.name,orderSpec:o.spec||'',
       orderNo:o.orderno||'',itemPrice:sx?sx.price:o.price,worker,
       ...(sx?{step:k,stepCount:steps.length,stepName:sx.name||'',...(sx.nameVi?{stepNameVi:sx.nameVi}:{})}:{}),
+      ...((lookupProductBySpec(o.name,o.spec)||{}).freeOrder?{freeOrder:true}:{}),
       assignQty,batchId,
       doneQty:0,defectQty:0,shortageQty:0,
       note:'',status:'待完成',createdAt:now,
@@ -4793,6 +4803,7 @@ window.openAdjust=function(id){
       </div>
     </div>
     <div style="display:flex;align-items:center;gap:10px;margin-bottom:10px;flex-wrap:wrap;font-size:13px">
+      <label style="display:flex;align-items:center;gap:6px;margin:0;cursor:pointer;color:#00695C"><input type="checkbox" id="adj-free" style="width:auto;margin:0" ${d.freeOrder?'checked':''}> 🔓 不用依序</label>
       <label style="display:flex;align-items:center;gap:6px;margin:0;cursor:pointer"><input type="checkbox" id="adj-multiday" style="width:auto;margin:0" ${d.multiDay?'checked':''}> 多日工作</label>
       <span style="display:flex;align-items:center;gap:6px">天數上限 <input type="number" id="adj-maxdays" min="2" value="${d.maxDays||2}" style="width:70px;margin:0"> 天</span>
       ${d.multiDay?`<span style="font-size:11px;color:#6A1B9A">已按「還在做」${stillUsed(d)} 次</span>`:''}
@@ -4847,6 +4858,14 @@ window.submitAdjust=async function(id){
   const newSequence=newSeqVal?parseInt(newSeqVal):null;
   d.doneQty=done;d.defectQty=def;d.shortageQty=sho;
   const adjMulti=!!document.getElementById('adj-multiday')?.checked;
+  // 不用依序：合併卡片整張一起改
+  {const el=document.getElementById('adj-free');
+   if(el&&el.checked!==!!d.freeOrder){
+     const v=el.checked?true:firebase.firestore.FieldValue.delete();
+     if(el.checked)d.freeOrder=true;else delete d.freeOrder;
+     if(d.isMerged){const mates=window.DB.dispatches.filter(x=>x.id!==d.id&&x.isMerged&&x.batchId===d.batchId&&x.worker===d.worker&&(x.groupName||x.orderName)===(d.groupName||d.orderName));
+       for(const m of mates)await db.collection('dispatches').doc(String(m.id)).update({freeOrder:v}).catch(e=>console.warn('不用依序同步失敗',m.id,e));}
+   }}
   const adjMax=parseInt(document.getElementById('adj-maxdays')?.value)||0;
   if(adjMulti&&adjMax<2)return alert('多日工作的天數上限至少 2 天');
   const adjUntil=untilPickerVal('adj-until-time');
@@ -5057,6 +5076,13 @@ window.deletePartLeave=async function(worker,date,id){
   if(!confirm(`刪除 ${worker} ${date} 的「${plText(x)}」？`))return;
   try{await db.collection('checkins').doc(`CI-${worker}-${date}`).update({partLeaves:(ci.partLeaves||[]).filter(p=>p.id!==id)});toast('已刪除');}
   catch(e){toast('刪除失敗：'+(e.message||e));}
+};
+// ══ 員工一次只看一張工單（2026/12）：system/workerFlow {oneByOne}，沒有這份文件＝開啟 ══
+window.WF={oneByOne:true};
+db.collection('system').doc('workerFlow').onSnapshot(s=>{WF.oneByOne=!(s.exists&&s.data().oneByOne===false);const el=document.getElementById('wf-one');if(el)el.checked=WF.oneByOne;},e=>console.warn('workerFlow',e));
+window.wfSave=async function(on){
+  try{await db.collection('system').doc('workerFlow').set({oneByOne:!!on,updatedAt:new Date().toISOString()},{merge:true});toast(on?'已開啟：員工一次只看到一張工單':'已關閉：員工看到全部工單');}
+  catch(e){toast('儲存失敗，請重試');}
 };
 // ══ 管理員待辦事項（2026/11）══════════════════════════════════════════
 // system/adminTodos {list:[{id,text,done,at,doneAt}]}：1 份文件，即時同步（兩台電腦都看得到）。
@@ -6524,7 +6550,7 @@ function renderProducts(){
   ptb.innerHTML=filtered.map(({p,i})=>`<tr>
     <td style="font-weight:600">${hl(p.name)}</td>
     <td style="color:#888">${p.spec||'—'}</td>
-    <td class="col-num">$${p.price}${Array.isArray(p.steps)&&p.steps.length>=2?`<div style="font-size:11px;color:#4527A0;white-space:nowrap" title="${p.steps.map((x,k)=>`工序${k+1} ${x.name||''} $${x.price}`).join('\n')}">🔧 分 ${p.steps.length} 道：${p.steps.map(x=>x.price).join('+')}</div>`:''}</td>
+    <td class="col-num">$${p.price}${p.freeOrder?'<div style="font-size:11px;color:#00695C;white-space:nowrap">🔓 不用依序</div>':''}${Array.isArray(p.steps)&&p.steps.length>=2?`<div style="font-size:11px;color:#4527A0;white-space:nowrap" title="${p.steps.map((x,k)=>`工序${k+1} ${x.name||''} $${x.price}`).join('\n')}">🔧 分 ${p.steps.length} 道：${p.steps.map(x=>x.price).join('+')}</div>`:''}</td>
     <td style="display:flex;gap:4px">
       <button class="btn btn-sm btn-warn" onclick="openEditProd(${i})">編輯</button>
       <button class="btn btn-sm btn-danger" onclick="removeProd(${i})">🗑</button>
@@ -6547,6 +6573,7 @@ window.openEditProd=function(i){
       <label>加工單價</label>
       <input type="number" id="edit-prod-price" value="${p.price||0}" ${p.name===DRINK_NAME?'':'min="0"'} step="0.01" oninput="epStepSum()">
     </div>
+    ${p.name===DRINK_NAME?'':`<label style="display:flex;align-items:center;gap:6px;margin:0 0 12px;cursor:pointer;color:#00695C;font-size:13px"><input type="checkbox" id="edit-prod-free" style="width:auto;margin:0" ${p.freeOrder?'checked':''}> 🔓 派工預設「不用依序」（員工一次只看一張時，這個品名直接顯示）</label>`}
     ${p.name===DRINK_NAME?'':`<div style="margin-bottom:14px;background:#F6F3FC;border:1px solid #D1C4E9;border-radius:8px;padding:8px 10px">
       <div style="font-weight:600;color:#4527A0;font-size:13px">🔧 分工（工序）<span style="font-weight:400;color:#888;font-size:12px">　選填。拆給多人各做一道、每人都經手全部數量時設定，例如 3.5 元拆成 1／1／1.5。派工時可選擇要不要用。</span></div>
       <div id="ep-steps" style="margin-top:6px"></div>
@@ -6595,6 +6622,7 @@ window.saveEditProd=async function(i){
   const prods=[...window.DB.products];
   prods[i]={...prods[i],price};
   if(steps)prods[i].steps=steps;else delete prods[i].steps;
+  {const fe=document.getElementById('edit-prod-free');if(fe){if(fe.checked)prods[i].freeOrder=true;else delete prods[i].freeOrder;}}
   setSS('syncing');
   try{
     await db.collection('system').doc('products').set({list:prods});
