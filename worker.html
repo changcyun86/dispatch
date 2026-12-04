@@ -1223,6 +1223,7 @@ window.switchTab=function(tab){
   if(tab==='req')mountReq();
   document.getElementById('tab-mat').classList[tab==='mat'?'add':'remove']('active');
   if(tab==='history')renderHistory();
+  if(tab==='pending'){try{renderWorkerMain();}catch(e){}} // 切回待辦時重畫（在別的分頁期間資料可能變了，例如重填了被退回的回報）
   if(tab==='mat')mountMat();
 }
 // ── 耗材發放（耗材管理員專用） ──
@@ -1373,7 +1374,7 @@ function renderHistory(){
   // 編輯模式（待確認才可直接調整）
   if(editingId){
     const d=myAll.find(x=>x.id===editingId);
-    if(d&&getDispStatus(d)==='待確認'){
+    if(d&&['待確認','已拒絕'].includes(getDispStatus(d))){ // 被退回的也要能重新填寫
       const o=orders.find(x=>x.id===d.orderId);
       const othersRep=dispatches.filter(x=>x.orderId===d.orderId&&x.id!==d.id)
         .reduce((a,x)=>a+dUsedFor(x,d),0);
@@ -1878,7 +1879,7 @@ function renderWorkerMain(){
   // 一次只看一張：今天回報過、但還沒做完的工單（例如要做 500 只回報 100）→ 先補報做完，後面的工單才會出現
   const _incomplete=window._oneByOne!==false?todayIncompleteGroups(myAll,twToday):[];
   window._incompleteGroups=_incomplete;
-  if(!myPending.length&&!_incomplete.length){tasks.innerHTML='<div class="card" style="text-align:center;color:#aaa;padding:2rem">✓ 目前沒有待辦工單<br>Không có công việc chờ xử lý</div>'+previewHtml();return;}
+  if(!myPending.length&&!_incomplete.length){tasks.innerHTML=rejBannerHtml(myAll)+'<div class="card" style="text-align:center;color:#aaa;padding:2rem">✓ 目前沒有待辦工單<br>Không có công việc chờ xử lý</div>'+previewHtml();return;}
   // ── 待辦工單顯示 ──
 
   // 同 batchId + 同品名 + 同員工的 dispatch 群組化
@@ -2012,6 +2013,7 @@ function renderWorkerMain(){
     }).join('');
   })();
   if(_incomplete.length)tasks.insertAdjacentHTML('afterbegin',_incomplete.map(incompleteCardHtml).join(''));
+  {const rb=rejBannerHtml(myAll);if(rb)tasks.insertAdjacentHTML('afterbegin',rb);}
   tasks.insertAdjacentHTML('beforeend',seqNextHtml()+previewHtml());
   if((window._seqInfo||{}).total>1&&!(window._lockedGroups||[]).length&&!window._hasPrio)tasks.insertAdjacentHTML('afterbegin','<div style="background:#EDE7F6;color:#4527A0;border-radius:8px;padding:8px 12px;margin-bottom:10px;font-size:14px;font-weight:700;text-align:center">🔢 今天的工單要照順序做<br><span style="font-size:12px">Hôm nay làm theo thứ tự</span></div>');
   if(window._hasPrio&&!(window._lockedGroups||[]).length)tasks.insertAdjacentHTML('afterbegin','<div style="background:#E3F2FD;color:#1565C0;border-radius:8px;padding:8px 12px;margin-bottom:10px;font-size:14px;font-weight:700;text-align:center">請依順序加工 ①→②→③<br><span style="font-size:12px">Hãy làm theo thứ tự ①→②→③</span></div>');
@@ -2115,6 +2117,23 @@ function grpComplete(g){
   // 一起做的單（沒填每人數量）：整張做到 95% 以上就算做完（例如 1000 支做到 995，差幾支不卡住）
   const total=ords.reduce((a,o)=>a+(o.qty||0),0);
   return total>0&&left<=total*0.05;
+}
+// 管理員退回的回報：待辦最上面通知，請員工到加工記錄重新填寫
+function rejBannerHtml(myAll){
+  const rej=myAll.filter(d=>d.adjustStatus==='已拒絕');if(!rej.length)return'';
+  const esc=x=>String(x??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+  return`<div class="card" style="border:2px solid #C62828;background:#FFEBEE">
+       <div style="font-size:16px;font-weight:700;color:#C62828">❌ 有 ${rej.length} 筆回報被管理員退回<br><span style="font-size:13px">${rej.length} báo cáo bị quản lý trả lại</span></div>
+       ${rej.map(d=>`<div style="font-size:14px;margin-top:8px;padding-top:6px;border-top:1px dashed #EF9A9A"><b>${esc(d.groupName||d.orderName)}</b> <span style="color:#888;font-size:12px">${esc(d.orderSpec||'')}　${esc((d.effectiveDate||'').slice(5).replace('-','/'))}</span>
+         <div style="color:#C62828;font-size:13px">原因 / Lý do：${esc(d.adjustRejectReason||'')}</div></div>`).join('')}
+       <button class="btn" style="width:100%;margin-top:10px;padding:12px;font-size:15px;background:#C62828;border-color:#C62828;color:#fff" onclick="switchTab('history')">到加工記錄重新填寫 / Vào lịch sử để nhập lại</button></div>`;
+}
+function teamNearlyDone(o,d){
+  if(myShareQty([d]))return false;
+  const others=dispatches.filter(x=>x.id!==d.id&&x.orderId===o.id);
+  if(!others.some(x=>dStep(x)===dStep(d)&&(x.doneQty||0)+(x.defectQty||0)+(x.shortageQty||0)>0))return false;
+  const used=others.reduce((t,x)=>t+dUsedFor(x,d),0);
+  return(o.qty||0)>0&&used>=(o.qty||0)*0.95;
 }
 function todayIncompleteGroups(myAll,today){
   const wd=d=>d.effectiveDate||toTW(d.createdAt,false);

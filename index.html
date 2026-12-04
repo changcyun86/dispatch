@@ -7012,12 +7012,14 @@ function renderConfirmReports(){
   // 有回報但 adminConfirmed 不是 true 的記錄，或有調整待確認的記錄
   const pending=window.DB.dispatches.filter(d=>
     ((d.doneQty||0)+(d.defectQty||0)+(d.shortageQty||0))>0&&
-    (!d.adminConfirmed||d.adjustStatus==='待確認')
+    (!d.adminConfirmed||d.adjustStatus==='待確認')&&d.adjustStatus!=='已拒絕' // 已拒絕：等員工重新填寫，重填後才會再出現
   ).sort((a,b)=>(b.lastReportAt||b.createdAt||'').localeCompare(a.lastReportAt||a.createdAt||''));
   const scanBtn=`<button class="btn btn-sm" style="font-size:11px;padding:3px 8px" onclick="scanOldUnconfirmed()">檢查舊的未確認紀錄</button>`;
-  if(!pending.length){el.innerHTML=`<div style="display:flex;justify-content:flex-end;align-items:center;gap:8px;font-size:12px;color:#aaa;margin-bottom:8px">目前沒有待確認回報 ${scanBtn}</div>`;return;}
+  const rejected=window.DB.dispatches.filter(d=>d.adjustStatus==='已拒絕');
+  const rejHtml=rejected.length?`<div style="font-size:12px;color:#C62828;margin:4px 0 8px">已退回、等員工重新填寫（${rejected.length}）：${rejected.map(d=>`${dueEsc(d.worker)} ${dueEsc(d.orderName||'')}`).join('、')}</div>`:'';
+  if(!pending.length){el.innerHTML=rejHtml+`<div style="display:flex;justify-content:flex-end;align-items:center;gap:8px;font-size:12px;color:#aaa;margin-bottom:8px">目前沒有待確認回報 ${scanBtn}</div>`;return;}
   const isAdjust=d=>d.adjustStatus==='待確認';
-  el.innerHTML=`<div class="card" style="border-left:4px solid #185FA5;padding:0;overflow:hidden">
+  el.innerHTML=rejHtml+`<div class="card" style="border-left:4px solid #185FA5;padding:0;overflow:hidden">
     <div style="padding:10px 16px;background:#E3F2FD;display:flex;align-items:center;justify-content:space-between">
       <span style="font-size:14px;font-weight:600;color:#185FA5">⏳ 待確認回報（${pending.length} 筆）</span>
       <div style="display:flex;gap:6px;align-items:center">${scanBtn}<button class="btn btn-sm" style="background:#2E7D32;color:#fff;border-color:#2E7D32;font-size:12px" onclick="confirmAllReports()">✓ 全部確認</button></div>
@@ -7121,19 +7123,24 @@ ${d.worker} — ${d.orderName}`);
   if(reason===null)return;
   setSS('syncing');
   try{
+    const isAdj=d.adjustStatus==='待確認';
+    // 調整申請被拒絕 → 維持原本的數量（清掉申請的數字）；首次回報被拒絕 → 數量先保留，員工重新填寫後再確認
     await db.collection('dispatches').doc(String(id)).update({
       adminConfirmed:false,
       adjustStatus:'已拒絕',
-      adjustRejectReason:reason||'管理員拒絕，請重新填寫'
+      adjustRejectReason:reason||'管理員拒絕，請重新填寫',
+      rejectedAt:new Date().toISOString(),rejectedBy:confirmerName(),
+      needConfirm:false,
+      ...(isAdj?{pendingDoneQty:null,pendingDefectQty:null,pendingShortageQty:null}:{})
     });
-    setSS('ok');toast('已拒絕');
+    setSS('ok');toast(`已拒絕，${d.worker} 的手機會顯示退回原因`);
   }catch(e){setSS('err');toast('操作失敗');}
 }
 window.confirmAllReports=async function(skipAsk){
   if(skipAsk!==true&&!confirm('確定全部確認？'))return;
   const pending=window.DB.dispatches.filter(d=>
     ((d.doneQty||0)+(d.defectQty||0)+(d.shortageQty||0))>0&&
-    (!d.adminConfirmed||d.adjustStatus==='待確認')
+    (!d.adminConfirmed||d.adjustStatus==='待確認')&&d.adjustStatus!=='已拒絕' // 已拒絕：等員工重新填寫，重填後才會再出現
   );
   if(!rsGuard(pending.filter(d=>d.adjustStatus==='待確認').map(d=>d.orderId),false,()=>confirmAllReports(true)))return;
   setSS('syncing');
