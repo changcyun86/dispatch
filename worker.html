@@ -461,12 +461,18 @@ function _rebuildOrders(){
 function _renderScope(){
   if(currentWorker){renderWorkerMain();if(currentTab==='history')renderHistory();}
 }
+function _reportedToday(d){
+  if(d.freeOrder)return false;
+  const t=toTW(new Date().toISOString(),false),wd=d.effectiveDate||toTW(d.createdAt,false);
+  return wd===t||(d.lastReportAt&&toTW(d.lastReportAt,false)===t);
+}
 // 自己上上月 1 日以後的派工所涉及的訂單 id（保留原本的型別，查詢比對與舊版的 === 一致）
 function _relatedOrderIds(){
   const ids=new Set(_extraOrderIds);
   for(const d of _ownDocs){
     // 已回報的派工不會再出現在待辦；要修改時再由 ensureScopeFor 補讀
-    if((d.doneQty||0)+(d.defectQty||0)+(d.shortageQty||0)>0||d.groupReportedAt)continue;
+    // 例外：今天回報過的（一次一張要判斷「做完了沒」，需要訂單和同單其他人的回報）
+    if(((d.doneQty||0)+(d.defectQty||0)+(d.shortageQty||0)>0||d.groupReportedAt)&&!_reportedToday(d))continue;
     if(d.orderId!=null&&d.orderId!=='')ids.add(d.orderId);
     if(Array.isArray(d.mergedOrderIds))for(const x of d.mergedOrderIds)if(x!=null&&x!=='')ids.add(x);
   }
@@ -506,10 +512,13 @@ function _subOrdChunk(c){
       if(!_ordChunks.includes(c))return;
       const firstReady=!c.ready&&!snap.metadata.fromCache;
       if(firstReady)c.ready=true;
+      const fdBefore=c.docs.filter(x=>x.forceDone).map(x=>x.id).sort().join(',');
       c.docs=snap.docs.map(d=>({id:d.id,...d.data()}));
       _rebuildOrders();
       // 與舊版相同：訂單變動本身不觸發重畫（下次重畫自然會用到新資料）；只有首次載入完成時重畫
-      if(firstReady)_renderScope();
+      // 例外：管理員強制完成（或取消）→ 馬上重畫，讓那張卡片收起、下一張出現
+      const fdAfter=c.docs.filter(x=>x.forceDone).map(x=>x.id).sort().join(',');
+      if(firstReady||(c.docs.length&&fdBefore!==fdAfter))_renderScope();
     },_scopeErr);
 }
 // 此派工相關的訂單與派工是否都已從伺服器確認
@@ -1671,6 +1680,7 @@ function getOrderRemain(o, excludeDispatchId){
   return Math.min(base,Math.max(0,grpQtyLeft(d0)-self));
 }
 function _getOrderRemainBase(o, excludeDispatchId){
+  if(o&&o.forceDone)return 0; // 強制完成
   const dSelf=dispatches.find(x=>x.id===excludeDispatchId);
   const rep=dispatches.filter(x=>x.id!==excludeDispatchId&&x.orderId===o.id)
     .reduce((a,x)=>a+dUsedFor(x,dSelf),0);
@@ -1770,6 +1780,7 @@ function renderWorkerMain(){
   }
   function calcOrderRemain(o,excludeDispatchId){
     // 計算單一訂單的剩餘可回報量
+    if(o&&o.forceDone)return 0; // 管理員強制完成 → 不能再回報，卡片收起來（一次一張時下一張會出現）
     // 其他員工對此訂單的已回報量
     const dSelf=dispatches.find(x=>x.id===excludeDispatchId);
     const othersReported=dispatches
@@ -2094,7 +2105,7 @@ function grpComplete(g){
   const d0=g[0];
   const ids=[...new Set(g.map(d=>d.orderId))];
   const ords=ids.map(id=>orders.find(o=>o.id===id)).filter(Boolean);
-  if(!ords.length)return true;
+  if(!ords.length)return typeof scopeReadyFor==='function'?scopeReadyFor(d0):true; // 訂單還在載入 → 先當沒做完，避免下一張先閃出來；載入後找不到（已刪除）才算完成
   if(ords.every(o=>o.forceDone||o.closed))return true;
   const left=ords.reduce((a,o)=>a+Math.max(0,(o.qty||0)-dispatches.filter(x=>x.orderId===o.id).reduce((t,x)=>t+dUsedFor(x,d0),0)),0);
   if(left<=0)return true;
