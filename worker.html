@@ -1443,6 +1443,7 @@ function renderHistory(){
         <div style="font-size:10px;color:#888;margin-top:2px">${detail}</div>
         ${f.workerNote?`<div style="font-size:10px;color:#1565C0">💬 ${f.workerNote}</div>`:''}
         ${rej?`<div style="font-size:10px;color:#C62828">${rej.adjustRejectReason}</div>`:''}
+        ${list.filter(d=>d.adminAdj).map(d=>`<div style="font-size:10px;color:#6A1B9A">管理員調整 ${d.orderNo||''}：${adjQtyText(d.adminAdj).join('　')}</div>`).join('')}
       </td>
       <td style="padding:8px 10px;text-align:right;color:#2E7D32;font-weight:600">${done}</td>
       <td style="padding:8px 10px;text-align:right;color:#888;font-size:12px">${prices.map(p=>'$'+p).join('<br>')}</td>
@@ -1469,6 +1470,7 @@ function renderHistory(){
     let subText='';
     if(st==='已拒絕'&&d.adjustRejectReason) subText=`<div style="font-size:10px;color:#C62828;grid-column:1/-1">${d.adjustRejectReason}</div>`;
     if(st==='調整待確認') subText=`<div style="font-size:10px;color:#6A1B9A;grid-column:1/-1">申請調整：${d.pendingDoneQty??d.doneQty}</div>`;
+    if(d.adminAdj) subText+=`<div style="font-size:10px;color:#6A1B9A">管理員調整 / QL sửa：${adjQtyText(d.adminAdj).join('　')}</div>`;
     return`<tr style="border-bottom:0.5px solid #f0f0f0;background:${ss.bg}">
       <td style="padding:8px 10px;font-size:12px;color:#888;white-space:nowrap">${date.slice(5)}</td>
       <td style="padding:8px 10px">
@@ -1879,7 +1881,7 @@ function renderWorkerMain(){
   // 一次只看一張：今天回報過、但還沒做完的工單（例如要做 500 只回報 100）→ 先補報做完，後面的工單才會出現
   const _incomplete=window._oneByOne!==false?todayIncompleteGroups(myAll,twToday):[];
   window._incompleteGroups=_incomplete;
-  if(!myPending.length&&!_incomplete.length){tasks.innerHTML=rejBannerHtml(myAll)+'<div class="card" style="text-align:center;color:#aaa;padding:2rem">✓ 目前沒有待辦工單<br>Không có công việc chờ xử lý</div>'+previewHtml();return;}
+  if(!myPending.length&&!_incomplete.length){tasks.innerHTML=rejBannerHtml(myAll)+adjBannerHtml(myAll)+'<div class="card" style="text-align:center;color:#aaa;padding:2rem">✓ 目前沒有待辦工單<br>Không có công việc chờ xử lý</div>'+previewHtml();return;}
   // ── 待辦工單顯示 ──
 
   // 同 batchId + 同品名 + 同員工的 dispatch 群組化
@@ -1896,10 +1898,11 @@ function renderWorkerMain(){
   // 排列順序（priority）：有排的卡片在最上面，先比派工日期與時間（同一次派工），再比號碼；
   // 沒排的接在後面，依派工日期與時間。卡片上的 ①②③ 是目前畫面上的名次（做完一張，下一張變 ①）。
   function sortPendingGroups(groups){
+    // 同一次派工的時間完全相同（一次派好幾個品名）→ 再比派工建立的先後（派工編號），每次重新整理順序都一樣
     const info=g=>{
-      const first=g.slice().sort((a,b)=>((a.effectiveDate||toTW(a.createdAt,false))+(a.createdAt||'')).localeCompare((b.effectiveDate||toTW(b.createdAt,false))+(b.createdAt||'')))[0];
+      const first=g.slice().sort((a,b)=>dispOrderKey(a).localeCompare(dispOrderKey(b)))[0];
       const pr=g.map(d=>d.priority).filter(x=>x>0);
-      return{p:pr.length?Math.min(...pr):0,t:(first.effectiveDate||toTW(first.createdAt,false))+'|'+(first.createdAt||'')};
+      return{p:pr.length?Math.min(...pr):0,t:dispOrderKey(first)};
     };
     const arr=groups.map(g=>({g,...info(g)}));
     arr.sort((a,b)=>(a.p?0:1)-(b.p?0:1)||a.t.localeCompare(b.t)||(a.p-b.p));
@@ -2013,7 +2016,7 @@ function renderWorkerMain(){
     }).join('');
   })();
   if(_incomplete.length)tasks.insertAdjacentHTML('afterbegin',_incomplete.map(incompleteCardHtml).join(''));
-  {const rb=rejBannerHtml(myAll);if(rb)tasks.insertAdjacentHTML('afterbegin',rb);}
+  {const rb=rejBannerHtml(myAll)+adjBannerHtml(myAll);if(rb)tasks.insertAdjacentHTML('afterbegin',rb);}
   tasks.insertAdjacentHTML('beforeend',seqNextHtml()+previewHtml());
   if((window._seqInfo||{}).total>1&&!(window._lockedGroups||[]).length&&!window._hasPrio)tasks.insertAdjacentHTML('afterbegin','<div style="background:#EDE7F6;color:#4527A0;border-radius:8px;padding:8px 12px;margin-bottom:10px;font-size:14px;font-weight:700;text-align:center">🔢 今天的工單要照順序做<br><span style="font-size:12px">Hôm nay làm theo thứ tự</span></div>');
   if(window._hasPrio&&!(window._lockedGroups||[]).length)tasks.insertAdjacentHTML('afterbegin','<div style="background:#E3F2FD;color:#1565C0;border-radius:8px;padding:8px 12px;margin-bottom:10px;font-size:14px;font-weight:700;text-align:center">請依順序加工 ①→②→③<br><span style="font-size:12px">Hãy làm theo thứ tự ①→②→③</span></div>');
@@ -2103,6 +2106,12 @@ function seqHead(list){
 }
 // 做完了沒：這張（這個人、這道工序）還有沒有剩。有指定每人數量 → 自己回報到那個數量；
 // 沒指定 → 整張訂單（這道工序）大家都做完。訂單已經沒有剩餘（含強制完成）也算做完。
+// 派工排列鍵：派工日期｜派工時間｜派工編號（genId：D-＋時間(36進位)＋流水號，換成固定長度才能正確比大小）
+function dispIdKey(id){
+  const m=/^[A-Z]+-([0-9A-Z]{8})([0-9A-Z]{1,2})$/.exec(String(id||''));
+  return m?m[1]+String(parseInt(m[2],36)).padStart(4,'0'):'~'+String(id||'');
+}
+function dispOrderKey(d){return(d.effectiveDate||toTW(d.createdAt,false))+'|'+(d.createdAt||'')+'|'+dispIdKey(d.id);}
 function grpComplete(g){
   const d0=g[0];
   const ids=[...new Set(g.map(d=>d.orderId))];
@@ -2119,6 +2128,32 @@ function grpComplete(g){
   return total>0&&left<=total*0.05;
 }
 // 管理員退回的回報：待辦最上面通知，請員工到加工記錄重新填寫
+// 管理員改過回報數量：待辦最上面通知，按「知道了」後收起（加工記錄仍會顯示調整紀錄）
+function adjQtyText(a){
+  const f=a.from||{},t=a.to||{},out=[];
+  const L=[['done','完成 / Hoàn thành'],['def','不良 / Lỗi'],['sho','來料不足 / Thiếu liệu']];
+  for(const [k,lb] of L)if((f[k]||0)!==(t[k]||0))out.push(`${lb}：${f[k]||0} → <b>${t[k]||0}</b>`);
+  return out;
+}
+function adjBannerHtml(myAll){
+  const list=myAll.filter(d=>d.adminAdj&&!d.adminAdj.seen);if(!list.length)return'';
+  const esc=x=>String(x??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+  return`<div class="card" style="border:2px solid #6A1B9A;background:#F3E5F5">
+       <div style="font-size:16px;font-weight:700;color:#6A1B9A">📝 管理員已調整你的回報數量<br><span style="font-size:13px">Quản lý đã điều chỉnh số lượng bạn báo cáo</span></div>
+       ${list.map(d=>{const a=d.adminAdj,pr=d.itemPrice||0,f=(a.from&&a.from.done)||0,t=(a.to&&a.to.done)||0;
+         return`<div style="font-size:14px;margin-top:8px;padding-top:6px;border-top:1px dashed #CE93D8"><b>${esc(d.groupName||d.orderName)}</b> <span style="color:#888;font-size:12px">${esc(d.orderNo||'')} ${esc(d.orderSpec||'')}　${esc((d.effectiveDate||'').slice(5).replace('-','/'))}</span>
+         ${(()=>{const f0=a.from||{},t0=a.to||{};return[['done','完成數量 / Số lượng hoàn thành'],['def','不良 / Lỗi'],['sho','來料不足 / Thiếu liệu']].filter(([k])=>(f0[k]||0)!==(t0[k]||0)).map(([k,lb])=>`<div style="font-size:13px;color:#4A148C;margin-top:4px">${lb}<br>你填 / Bạn nhập <b style="font-size:16px">${f0[k]||0}</b> → 管理員改成 / Sửa thành <b style="font-size:18px;color:#C62828">${t0[k]||0}</b></div>`).join('');})()}
+         ${pr&&f!==t?`<div style="font-size:12px;color:#666">工資 / Tiền công：$${Math.round(f*pr)} → $${Math.round(t*pr)}</div>`:''}</div>`;}).join('')}
+       <button class="btn" style="width:100%;margin-top:10px;padding:12px;font-size:15px;background:#6A1B9A;border-color:#6A1B9A;color:#fff" onclick="ackAdminAdj()">我知道了 / Đã hiểu</button></div>`;
+}
+window.ackAdminAdj=async function(){
+  const list=dispatches.filter(d=>d.worker===currentWorker&&d.adminAdj&&!d.adminAdj.seen);
+  for(const d of list){
+    d.adminAdj.seen=true;
+    try{await db.collection('dispatches').doc(String(d.id)).update({'adminAdj.seen':true,'adminAdj.seenAt':new Date().toISOString()});}catch(e){console.warn('adminAdj seen',d.id,e);}
+  }
+  renderWorkerMain();
+};
 function rejBannerHtml(myAll){
   const rej=myAll.filter(d=>d.adjustStatus==='已拒絕');if(!rej.length)return'';
   const esc=x=>String(x??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));

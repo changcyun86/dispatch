@@ -4499,7 +4499,9 @@ function renderDispatchLog(){
 // 準備量 = min(當天派工的指派量最大值, 目前剩餘 + 當天派工已回報量)，回報後數字不會變少。
 // 多日工作延續中的另外列出、不計入。只用已載入的資料。
 let _prepData=null;
-function prepSortKey(d){const n=d.sequence||d.priority||99;return String(n).padStart(3,'0')+'|'+(d.createdAt||'');}
+function dispIdKey(id){const m=/^[A-Z]+-([0-9A-Z]{8})([0-9A-Z]{1,2})$/.exec(String(id||''));return m?m[1]+String(parseInt(m[2],36)).padStart(4,'0'):'~'+String(id||'');}
+// 和員工手機的排列一致：號碼 → 派工時間 → 派工編號（同一次派好幾個品名時間相同，用編號分先後）
+function prepSortKey(d){const n=d.sequence||d.priority||99;return String(n).padStart(3,'0')+'|'+(d.createdAt||'')+'|'+dispIdKey(d.id);}
 function buildPrepList(date,worker,kw){
   const allDay=window.DB.dispatches.filter(d=>dispWorkDate(d)===date);
   let ds=allDay;
