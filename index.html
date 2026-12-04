@@ -127,6 +127,7 @@ textarea{resize:vertical;min-height:70px}
 <!-- 管理員待辦事項（所有分頁上方；兩台電腦共用 system/adminTodos） -->
 <div id="todo-bar" style="max-width:1400px;margin:0 auto;padding:0.75rem 1.25rem 0"></div>
 <div id="pg-orders" class="page active">
+  <div id="wp-home" style="margin-bottom:0.75rem"></div>
   <div id="rs-note-orders" style="display:none;font-size:12px;color:#555;background:#FFF8E1;border:1px solid #FFE082;border-radius:8px;padding:6px 12px;margin-bottom:8px"></div>
   <div class="section-hdr">
     <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
@@ -260,6 +261,8 @@ textarea{resize:vertical;min-height:70px}
       </div>
     </div>
   </div>
+  <!-- 員工進度（日期、員工跟上方篩選列一樣） -->
+  <div id="wp-daily" style="margin-bottom:0.75rem"></div>
   <!-- 備料準備 -->
   <div class="card" style="padding:0;overflow:hidden;margin-bottom:1rem">
     <div onclick="togglePrep()" style="cursor:pointer;user-select:none;padding:0.75rem 1.25rem;border-bottom:1px solid #f0f0f0;font-size:13px;font-weight:600;color:#555;display:flex;align-items:center;gap:8px;flex-wrap:wrap">
@@ -282,11 +285,11 @@ textarea{resize:vertical;min-height:70px}
   </div>
   <!-- 派工記錄 -->
   <div class="card" style="padding:0;overflow:hidden;margin-bottom:1rem">
-    <div style="padding:0.75rem 1.25rem;border-bottom:1px solid #f0f0f0;font-size:13px;font-weight:600;color:#555;display:flex;align-items:center;gap:8px">
-      📋 派工記錄
+    <div onclick="toggleOldTbl('disp')" style="cursor:pointer;user-select:none;padding:0.75rem 1.25rem;border-bottom:1px solid #f0f0f0;font-size:13px;font-weight:600;color:#555;display:flex;align-items:center;gap:8px">
+      <span id="oldtbl-arrow-disp" style="color:#888;width:12px">▶</span>📋 派工記錄
       <span id="daily-dispatch-count" style="font-size:11px;font-weight:400;color:#aaa"></span>
     </div>
-    <div class="tbl-wrap">
+    <div class="tbl-wrap" id="oldtbl-disp" style="display:none">
       <table class="tbl">
         <thead><tr>
           <th>員工</th><th>訂單號</th><th>品名</th><th>規格</th>
@@ -300,11 +303,11 @@ textarea{resize:vertical;min-height:70px}
   </div>
   <!-- 員工回報摘要 -->
   <div class="card" style="padding:0;overflow:hidden">
-    <div style="padding:0.75rem 1.25rem;border-bottom:1px solid #f0f0f0;font-size:13px;font-weight:600;color:#555;display:flex;align-items:center;gap:8px">
-      👤 員工回報摘要
+    <div onclick="toggleOldTbl('sum')" style="cursor:pointer;user-select:none;padding:0.75rem 1.25rem;border-bottom:1px solid #f0f0f0;font-size:13px;font-weight:600;color:#555;display:flex;align-items:center;gap:8px">
+      <span id="oldtbl-arrow-sum" style="color:#888;width:12px">▶</span>👤 員工回報摘要
       <span id="daily-summary-count" style="font-size:11px;font-weight:400;color:#aaa"></span>
     </div>
-    <div class="tbl-wrap">
+    <div class="tbl-wrap" id="oldtbl-sum" style="display:none">
       <table class="tbl">
         <thead><tr>
           <th>員工</th><th>品名</th><th class="col-num">單價</th>
@@ -1343,8 +1346,8 @@ const RS={mode:'loading',HOT_DAYS:7,NEW_DAYS:7,CHUNK:30,
   dirty:new Set(),timer:null,writing:new Set(),hotFrom:''};
 const RS_RENDER={
   orders:()=>{renderOrders();renderDispatchOrders();updateSysInfo();},
-  dispatches:()=>{renderOrders();renderDispatchLog();renderDispatchOrders();updateSysInfo();renderNoteAlerts();renderConfirmReports();renderStillList();},
-  checkins:()=>{renderCheckins();renderLeaveApproval();renderOrders();renderDispatchOrders();}, // 打卡會影響多日工作是否延續
+  dispatches:()=>{renderOrders();renderDispatchLog();renderWorkerProgress();renderDispatchOrders();updateSysInfo();renderNoteAlerts();renderConfirmReports();renderStillList();},
+  checkins:()=>{renderCheckins();renderWorkerProgress();renderLeaveApproval();renderOrders();renderDispatchOrders();}, // 打卡會影響多日工作是否延續
   shipments:()=>{renderShipping();}
 };
 function rsTWDate(offsetDays){return toTW(new Date(Date.now()+(offsetDays||0)*864e5).toISOString(),false);}
@@ -4277,6 +4280,126 @@ function noReportList(){
     return window.DB.dispatches.some(x=>x.orderId===d.orderId&&x.worker!==d.worker&&dStep(x)===k&&(x.doneQty||0)+(x.defectQty||0)+(x.shortageQty||0)>0);
   }).sort((a,b)=>dispWorkDate(b).localeCompare(dispWorkDate(a)));
 }
+// ══ 今日員工進度（2026/12）══════════════════════════════════════════
+// 每位員工一列；同一個人、同品名＋規格＋工序的派工合併成一格。依工單順序／排列順序，第一張還沒做完的＝「現在做這張」。
+// 完成：有每人數量 → 自己回報達到數量；大家一起做 → 整張（同工序）回報達訂單數量；強制完成／結案也算完成。
+// 首頁（wp-home）＝今天、精簡；每日記錄（wp-daily）＝跟篩選列的日期、完整。
+function wpTime(iso){return iso?toTW(iso).slice(11,16):'';}
+function buildWorkerProgress(date){
+  const today=twToday(),isToday=date===today;
+  const nowHM=toTW(new Date().toISOString()).slice(11,16);
+  const ds=window.DB.dispatches.filter(d=>d.worker&&(dispWorkDate(d)===date||(isToday&&multiActiveToday(d))));
+  const cis=(window.DB.checkins||[]).filter(c=>c.date===date);
+  const emp=window.DB.employees||[];
+  const names=[...new Set([...ds.map(d=>d.worker),...cis.filter(c=>c.inTime||(c.leave&&c.status!=='拒絕')||(c.partLeaves||[]).some(x=>x.status!=='拒絕')).map(c=>c.worker)])];
+  names.sort((a,b)=>{const ia=emp.indexOf(a),ib=emp.indexOf(b);return(ia<0?999:ia)-(ib<0?999:ib)||a.localeCompare(b,'zh-Hant');});
+  const repOf=d=>(d.doneQty||0)+(d.defectQty||0)+(d.shortageQty||0);
+  return names.map(w=>{
+    const mine=ds.filter(d=>d.worker===w);
+    const gm={};
+    mine.forEach(d=>{const k=`${d.orderName||''}||${d.orderSpec||''}||${dStep(d)}`;(gm[k]=gm[k]||[]).push(d);});
+    const groups=Object.values(gm).map(list=>{
+      const f=list[0],step=dStep(f);
+      const orders=[...new Set(list.map(d=>d.orderId))].map(id=>window.DB.orders.find(o=>o.id===id)).filter(Boolean);
+      const rep=list.reduce((a,d)=>a+repOf(d),0);
+      const gq=Math.max(0,...list.map(d=>d.groupQty||0));
+      const shareOf=d=>{const o=window.DB.orders.find(x=>x.id===d.orderId);return d.assignQty>0&&(!o||d.assignQty<o.qty)?d.assignQty:0;};
+      let target=0,team=false;
+      if(gq>0)target=gq;
+      else if(list.every(d=>shareOf(d)>0))target=list.reduce((a,d)=>a+shareOf(d),0);
+      else team=true;
+      const mates=team?[...new Set(window.DB.dispatches.filter(x=>list.some(d=>d.orderId===x.orderId)&&dStep(x)===step&&(dispWorkDate(x)===date||(isToday&&multiActiveToday(x)))).map(x=>x.worker))]:[];
+      const totalQty=orders.reduce((a,o)=>a+(o.qty||0),0);
+      const allRep=orders.reduce((a,o)=>a+window.DB.dispatches.filter(x=>x.orderId===o.id&&dStep(x)===step).reduce((t,x)=>t+repOf(x),0),0);
+      const left=Math.max(0,totalQty-allRep);
+      const forced=orders.length&&orders.every(o=>o.forceDone||o.closed);
+      const done=forced||(team?(totalQty>0&&left<=0):(target>0&&rep>=target));
+      const seq=Math.min(...list.map(d=>d.sequence||d.priority||99));
+      const sk=list.map(prepSortKey).sort()[0];
+      const untils=list.filter(d=>d.untilTime).map(d=>({t:d.untilTime,must:!!d.untilMust})).sort((a,b)=>a.t.localeCompare(b.t));
+      const until=untils[0]||null;
+      const last=list.map(d=>d.lastReportAt||'').sort().pop()||'';
+      const stepTxt=step?`第${step}道${f.stepName?' '+f.stepName:''}`:'';
+      const overdue=!!(until&&isToday&&!done&&nowHM>until.t);
+      return{list,name:f.orderName||'',spec:f.orderSpec||'',n:list.length,rep,target,team,mates,left,totalQty,done,forced,seq,sk,until,overdue,last,stepTxt,multi:list.some(d=>d.multiDay)};
+    }).sort((a,b)=>a.sk.localeCompare(b.sk));
+    const cur=groups.find(g=>!g.done);if(cur)cur.current=true;
+    const c=cis.find(x=>x.worker===w)||null;
+    const fullLeave=!!(c&&c.leave&&c.status!=='拒絕');
+    const parts=((c&&c.partLeaves)||[]).filter(x=>x.status!=='拒絕');
+    const last=mine.map(d=>d.lastReportAt||'').sort().pop()||'';
+    const flags=[];
+    if(fullLeave)flags.push({t:`${c.leaveType||'請假'}（全天）${c.status&&c.status!=='核准'?'・'+c.status:''}`,red:false});
+    parts.forEach(x=>flags.push({t:`${x.type||'請假'} ${x.from}–${x.to}${x.status&&x.status!=='核准'?'・'+x.status:''}`,red:false}));
+    if(c&&c.inTime&&!mine.length)flags.push({t:'已打卡，今天沒有派工',red:true});
+    if(isToday&&mine.length&&!(c&&c.inTime)&&!fullLeave)flags.push({t:'還沒打卡',red:true});
+    return{w,groups,n:mine.length,doneN:groups.filter(g=>g.done).length,last,flags,inTime:c&&c.inTime||'',outTime:c&&c.outTime||''};
+  });
+}
+function wpChip(g,compact){
+  const qty=g.team?(g.mates.length>1?`${g.mates.length} 人一起・全部還有 ${g.left}（本人回報 ${g.rep}）`:`${g.rep}/${g.rep+g.left}`):`${g.rep}/${g.target}`;
+  const st=g.done?{bg:'#E8F5E9',c:'#2E7D32',b:'#A5D6A7',tag:g.forced&&!(g.target&&g.rep>=g.target)?'強制完成':'完成'}
+    :g.current?{bg:'#E3F2FD',c:'#0D47A1',b:'#1565C0',tag:g.rep?'做到這張':'現在做這張（還沒回報）'}
+    :{bg:'#F5F5F5',c:'#757575',b:'#E0E0E0',tag:'還沒輪到'};
+  if(g.team&&!g.done)st.bg=g.current?'#FFF8E1':st.bg;
+  const extra=[g.stepTxt?`〔${g.stepTxt}〕`:'',g.n>1?`合併 ${g.n} 張`:'',g.multi?'多日':''].filter(Boolean).join(' ');
+  const until=g.until?`<span style="color:${g.overdue?'#fff;background:#C62828;padding:0 4px;border-radius:4px':'#C62828'};font-weight:600"> ⏰${g.until.t}${g.until.must?'前必須完成':''}${g.overdue?' 已超過':''}</span>`:'';
+  const last=g.last?`<span style="color:#888;font-size:11px"> ・${wpTime(g.last)} 回報</span>`:'';
+  return`<span style="display:inline-block;background:${st.bg};color:${st.c};border:${g.current?2:1}px solid ${st.b};border-radius:8px;padding:${compact?'2px 8px':'4px 10px'};font-size:${compact?12:13}px;line-height:1.5">
+    ${g.seq<99?`<b>${'①②③④⑤⑥⑦⑧⑨⑩'[g.seq-1]||g.seq+'.'}</b> `:''}<b>${dueEsc(g.name)}</b>${g.spec&&!compact?` <span style="font-size:11px">${dueEsc(g.spec)}</span>`:''} ${extra?`<span style="font-size:11px">${extra}</span> `:''}<b>${qty}</b>
+    <span style="font-size:11px">${st.tag}</span>${until}${compact?'':last}</span>`;
+}
+function wpHtml(rows,date,compact){
+  const nDisp=rows.reduce((a,r)=>a+r.n,0),nIn=rows.filter(r=>r.inTime).length;
+  const isToday=date===twToday();
+  const head=`${isToday?'今天':dispWdLabel(date)}　${nIn} 人打卡　${nDisp} 張派工`;
+  if(!rows.length)return`<div style="color:#aaa;padding:8px 0">${head}　這天沒有派工也沒有打卡</div>`;
+  return`<div style="font-size:11px;color:#999;margin-bottom:4px">${head}　<span style="color:#2E7D32">綠＝完成</span>　<span style="color:#1565C0">藍框＝現在做這張</span>　灰＝還沒輪到　<span style="color:#F9A825">黃底＝大家一起做</span>${compact?'':'　・點員工名字，下面明細只看他'}</div>`+
+  rows.map(r=>{
+    const shown=compact?r.groups.filter(g=>g.current||(!g.done&&g.overdue)):r.groups;
+    const rest=compact?r.groups.length-shown.length:0;
+    return`<div style="display:flex;gap:10px;align-items:flex-start;padding:${compact?4:7}px 0;border-top:1px solid #f0f0f0">
+      <div style="min-width:${compact?74:90}px">
+        <a href="javascript:void(0)" onclick="wpPick('${dueEsc(r.w)}')" style="font-weight:700;color:#333;text-decoration:none;font-size:${compact?13:14}px">${dueEsc(r.w)}</a>
+        <div style="font-size:11px;color:#888">${[r.groups.length?`${r.doneN}/${r.groups.length} 項完成`:'',!compact&&r.inTime?`${r.inTime} 上班${r.outTime?'・'+r.outTime+' 下班':''}`:'',r.last?`最後回報 ${wpTime(r.last)}`:''].filter(Boolean).join('<br>')}</div>
+      </div>
+      <div style="flex:1;display:flex;flex-wrap:wrap;gap:5px;align-items:center">
+        ${shown.map(g=>wpChip(g,compact)).join('')}
+        ${compact&&!shown.length&&r.groups.length?`<span style="color:#2E7D32;font-size:12px;font-weight:600">✓ 全部完成</span>`:''}
+        ${rest>0&&shown.length?`<span style="font-size:11px;color:#888">另 ${rest} 項（${r.doneN} 完成）</span>`:''}
+        ${r.flags.map(f=>`<span style="font-size:12px;color:${f.red?'#C62828':'#6A1B9A'};font-weight:600">${f.red?'⚠ ':'📋 '}${dueEsc(f.t)}</span>`).join('')}
+      </div></div>`;}).join('');
+}
+function wpOpen(k){try{return localStorage.getItem('wp-'+k)!=='0';}catch(e){return true;}}
+window.wpToggle=function(k){try{localStorage.setItem('wp-'+k,wpOpen(k)?'0':'1');}catch(e){}renderWorkerProgress();};
+window.wpPick=function(w){
+  if(!document.getElementById('pg-daily').classList.contains('active')){sw('daily');const de=document.getElementById('daily-date');if(de)de.value=twToday();}
+  const sel=document.getElementById('daily-worker');if(!sel)return;
+  if(![...sel.options].some(o=>o.value===w))sel.insertAdjacentHTML('beforeend',`<option value="${dueEsc(w)}">${dueEsc(w)}</option>`);
+  sel.value=sel.value===w?'':w;
+  renderDailyReport();
+};
+function renderWorkerProgress(){
+  const box=(id,k,date,compact)=>{
+    const el=document.getElementById(id);if(!el)return;
+    const open=wpOpen(k);let body='';
+    if(open){try{let rows=buildWorkerProgress(date);const fw=!compact&&document.getElementById('daily-worker')?.value;if(fw)rows=rows.filter(r=>r.w===fw);body=wpHtml(rows,date,compact);}catch(e){console.warn('員工進度',e);body='<div style="color:#C62828">顯示失敗</div>';}}
+    el.innerHTML=`<div class="card" style="padding:0.6rem 1rem;margin:0;border-left:4px solid #1565C0">
+      <div style="display:flex;align-items:center;gap:8px;cursor:pointer;user-select:none" onclick="wpToggle('${k}')">
+        <span style="color:#888;width:12px">${open?'▼':'▶'}</span><b style="font-size:14px">👥 ${compact?'今日員工進度':'員工進度'}</b>
+        ${compact?'<span style="font-size:11px;color:#888">只列現在做的那張；點名字看完整</span>':''}</div>
+      ${open?`<div style="margin-top:4px">${body}</div>`:''}</div>`;
+  };
+  box('wp-home','home',twToday(),true);
+  const de=document.getElementById('daily-date');
+  if(de&&de.value)box('wp-daily','daily',de.value,false);
+}
+function applyOldTbl(){
+  ['disp','sum'].forEach(k=>{let o=false;try{o=localStorage.getItem('oldtbl-'+k)==='1';}catch(e){}
+    const el=document.getElementById('oldtbl-'+k),ar=document.getElementById('oldtbl-arrow-'+k);
+    if(el)el.style.display=o?'':'none';if(ar)ar.textContent=o?'▼':'▶';});
+}
+window.toggleOldTbl=function(k){try{localStorage.setItem('oldtbl-'+k,localStorage.getItem('oldtbl-'+k)==='1'?'0':'1');}catch(e){}applyOldTbl();};
 function renderNoReportAlert(){
   const el=document.getElementById('noreport-alert');if(!el)return;
   const L=noReportList();
@@ -4916,6 +5039,19 @@ window.submitAdjust=async function(id){
   const newEffectiveDate=document.getElementById('adj-effective-date')?.value||d.effectiveDate;
   const newSeqVal=document.getElementById('adj-sequence')?.value;
   const newSequence=newSeqVal?parseInt(newSeqVal):null;
+  // 數量有改 → 留通知給員工（員工按「知道了」前又改，保留最早的原數量；改回原數量就取消通知）
+  {const oq={done:d.doneQty||0,def:d.defectQty||0,sho:d.shortageQty||0};
+   if(oq.done!==done||oq.def!==def||oq.sho!==sho){
+     const from=d.adminAdj&&!d.adminAdj.seen?d.adminAdj.from:oq;
+     if(from.done===done&&from.def===def&&from.sho===sho)delete d.adminAdj;
+     else d.adminAdj={from,to:{done,def,sho},at:new Date().toISOString(),by:confirmerName(),seen:false};
+   }}
+  // 管理員改數量 → 直接算確認（員工的調整申請一併結案，以管理員填的數字為準）
+  {const qChanged=(d.doneQty||0)!==done||(d.defectQty||0)!==def||(d.shortageQty||0)!==sho;
+   if(qChanged&&done+def+sho>0){
+     Object.assign(d,{adminConfirmed:true,needConfirm:false,confirmedBy:confirmerName(),confirmedAt:new Date().toISOString()});
+     for(const k of ['adjustStatus','adjustRejectReason','pendingDoneQty','pendingDefectQty','pendingShortageQty'])delete d[k];
+   }}
   d.doneQty=done;d.defectQty=def;d.shortageQty=sho;
   const adjMulti=!!document.getElementById('adj-multiday')?.checked;
   // 不用依序：合併卡片整張一起改
@@ -7254,6 +7390,8 @@ window.renderDailyReport=function(){
 
   renderPrepList(date,worker,kw);
   renderDoneList(date,worker,kw);
+  renderWorkerProgress();
+  applyOldTbl();
   // ── 派工記錄 ──
   const countEl=document.getElementById('daily-dispatch-count');
   if(countEl)countEl.textContent=`共 ${dispatches.length} 筆`;
