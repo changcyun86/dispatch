@@ -4394,9 +4394,17 @@ function buildPrepList(date,worker,kw){
       // 數量用當天這張訂單的全部派工計算（不受員工／品名篩選影響）
       const full=allDay.filter(d=>d.orderId===oid);
       const repToday=full.reduce((a,d)=>a+(d.doneQty||0)+(d.defectQty||0)+(d.shortageQty||0),0);
-      const maxAssign=Math.max(...full.map(d=>d.assignQty||0));
-      need=Math.min(maxAssign||Infinity,rem+repToday);
-      if(!isFinite(need))need=rem+repToday;
+      // 派工數量是「每人各自」：有填數量的，準備量＝每個人的數量加總（2 人各 16 → 32），最多到訂單還要做的量；
+      // 有人沒填數量（大家一起做完）→ 整張剩下的都要準備。合併派工的每人數量（groupQty）在整組算完後再扣（見下方）
+      const cap=rem+repToday;
+      const perW={};let team=false,grp=false;
+      full.forEach(d=>{
+        if(d.groupQty>0){grp=true;return;}
+        if(d.assignQty>0&&d.assignQty<o.qty)perW[d.worker]=Math.max(perW[d.worker]||0,d.assignQty);
+        else team=true;
+      });
+      const sumW=Object.values(perW).reduce((a,x)=>a+x,0);
+      need=team||grp?cap:Math.min(sumW||cap,cap);
     }else need=Math.max(...list.map(d=>d.assignQty||0));
     const k=name+'||'+spec;
     const g=groups[k]=groups[k]||{name,spec,total:0,orders:[],sk:null};
@@ -4405,9 +4413,17 @@ function buildPrepList(date,worker,kw){
     const sk=list.map(prepSortKey).sort()[0];
     if(g.sk===null||sk<g.sk)g.sk=sk;
     const workers=list.slice().sort((a,b)=>(a.sequence||99)-(b.sequence||99)||(a.worker||'').localeCompare(b.worker||''))
-      .map(d=>d.worker+(d.sequence?`（第 ${d.sequence} 張）`:''));
-    g.orders.push({no:(o&&o.orderno)||f.orderNo||oid,date:o?o.date:'',need,workers:[...new Set(workers)],sk});
+      .map(d=>d.worker+(d.groupQty>0?` ${d.groupQty}（合併）`:(o&&d.assignQty>0&&d.assignQty<o.qty?` ${d.assignQty}`:''))+(d.sequence?`（第 ${d.sequence} 張）`:''));
+    g.orders.push({oid,no:(o&&o.orderno)||f.orderNo||oid,date:o?o.date:'',need,workers:[...new Set(workers)],sk});
   });
+  // 合併派工有填每人數量（groupQty，是整組的總數）：整組準備量最多＝每個人的 groupQty 加總
+  {const byBatch={};
+   allDay.filter(d=>d.groupQty>0&&byOrder[d.orderId]).forEach(d=>{const b=byBatch[d.batchId]=byBatch[d.batchId]||{w:{},oids:new Set()};b.w[d.worker]=Math.max(b.w[d.worker]||0,d.groupQty);b.oids.add(d.orderId);});
+   Object.values(byBatch).forEach(b=>{
+     if(allDay.some(d=>b.oids.has(d.orderId)&&!(d.groupQty>0)))return; // 同張單還有人一起做完 → 不扣
+     let capLeft=Object.values(b.w).reduce((a,x)=>a+x,0);
+     Object.values(groups).forEach(g=>g.orders.forEach(x=>{if(!b.oids.has(x.oid))return;const n=Math.min(x.need,Math.max(0,capLeft));capLeft-=n;g.total-=x.need-n;x.need=n;}));
+   });}
   const gl=Object.values(groups).sort((a,b)=>a.sk.localeCompare(b.sk)||(a.name+a.spec).localeCompare(b.name+b.spec,'zh-Hant'));
   gl.forEach(g=>g.orders.sort((a,b)=>a.sk.localeCompare(b.sk)||(a.date||'').localeCompare(b.date||'')));
   // 多日工作延續中（只有今天看得到）
