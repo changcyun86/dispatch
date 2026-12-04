@@ -2058,7 +2058,7 @@ function previewHtml(){
         </div>
         <div style="font-size:13px;color:#555;margin-top:4px">${myShareQty(g)?`你的派工量 / Phần của bạn：<b>${myShareQty(g)}</b>（每人各自 / mỗi người）`:`數量 / Số lượng：<b>${qty}</b>`}</div>
         ${d.startTime?`<div style="font-size:13px;font-weight:700;color:#1565C0;margin-top:4px">▶ ${d.startTime} 開始 / Bắt đầu lúc ${d.startTime}</div>`:''}
-        ${d.untilTime?`<div style="font-size:13px;font-weight:700;color:${d.untilMust?'#C62828':'#E65100'};margin-top:4px">⏰ ${d.untilMust?`${d.untilTime} 前必須完成 / Phải hoàn thành trước ${d.untilTime}`:`做到 ${d.untilTime} / Làm đến ${d.untilTime}`}</div>`:''}
+        ${d.untilTime?`<div style="font-size:13px;font-weight:700;color:${d.untilMust?'#C62828':'#E65100'};margin-top:4px">⏰ ${d.untilMust?`${d.untilTime} 前必須完成 / Phải hoàn thành trước ${d.untilTime}`:`做到 ${d.untilTime} / Làm đến ${d.untilTime}`}</div>${d.untilMust?`<div style="font-size:12px;color:#C62828">若無法在 ${d.untilTime} 前完成，請馬上反應 / Nếu không kịp xong trước ${d.untilTime}, hãy báo ngay</div>`:''}`:''}
         ${notes.length?`<div style="font-size:12px;color:#E65100;font-weight:600;margin-top:4px;white-space:pre-wrap">📌 ${esc(notes.join('\n'))}</div>`:''}
       </div>`;
     }).join('');
@@ -2167,7 +2167,7 @@ function untilNowHM(){return new Date(Date.now()+8*3600e3).toISOString().slice(1
 function untilBarHtml(t,now,must){
   if(must)return t<=now
     ?`⏰ 已到 ${t}，必須完成並回報數量<br><span style="font-size:12px;font-weight:600">Đã đến ${t} – phải hoàn thành và báo cáo số lượng</span>`
-    :`⏰ ${t} 前必須完成<br><span style="font-size:12px;font-weight:600">Phải hoàn thành trước ${t}</span><div style="font-size:12px;margin-top:2px">有問題請立即回報 / Có vấn đề hãy báo ngay</div>`;
+    :`⏰ ${t} 前必須完成<br><span style="font-size:12px;font-weight:600">Phải hoàn thành trước ${t}</span><div style="font-size:13px;margin-top:4px;background:rgba(255,255,255,.18);border-radius:6px;padding:3px 6px">⚠ 若無法在 ${t} 前完成，請馬上反應<br><span style="font-size:12px">Nếu không kịp xong trước ${t}, hãy báo ngay</span></div>`;
   return t<=now
     ?`⏰ 已到 ${t}，請停止並回報數量<br><span style="font-size:12px;font-weight:600">Đã đến ${t} – hãy dừng lại và báo cáo số lượng</span>`
     :`⏰ 做到 ${t}<br><span style="font-size:12px;font-weight:600">Làm đến ${t}</span>`;
@@ -2234,7 +2234,7 @@ function untilCheck(){
   });
   else items.slice().sort((a,b)=>a.untilTime.localeCompare(b.untilTime)).forEach(d=>{
     const k=d.orderName+'|'+(d.orderSpec||'')+'|'+d.untilTime;if(seen.has(k))return;seen.add(k);
-    rows.push(`<div style="padding:8px 0;border-top:0.5px solid #eee;font-size:15px"><b>${annEsc(d.orderName)}</b>${d.orderSpec?` <span style="color:#888;font-size:13px">${annEsc(d.orderSpec)}</span>`:''}${d.startTime&&kind==='seen'?`<div style="font-size:13px;font-weight:700;color:#1565C0">▶ ${d.startTime} 開始 / Bắt đầu lúc ${d.startTime}</div>`:''}<div style="font-size:18px;font-weight:700;color:${kind==='due'||d.untilMust?'#C62828':'#E65100'}">⏰ ${kind==='due'?'已到 '+d.untilTime:(d.untilMust?d.untilTime+' 前必須完成':'做到 '+d.untilTime)}</div>${d.untilMust?`<div style="font-size:12px;color:#C62828">${kind==='due'?'必須完成 / Phải hoàn thành':'Phải hoàn thành trước '+d.untilTime+'・有問題請立即回報 / Có vấn đề hãy báo ngay'}</div>`:''}</div>`);
+    rows.push(`<div style="padding:8px 0;border-top:0.5px solid #eee;font-size:15px"><b>${annEsc(d.orderName)}</b>${d.orderSpec?` <span style="color:#888;font-size:13px">${annEsc(d.orderSpec)}</span>`:''}${d.startTime&&kind==='seen'?`<div style="font-size:13px;font-weight:700;color:#1565C0">▶ ${d.startTime} 開始 / Bắt đầu lúc ${d.startTime}</div>`:''}<div style="font-size:18px;font-weight:700;color:${kind==='due'||d.untilMust?'#C62828':'#E65100'}">⏰ ${kind==='due'?'已到 '+d.untilTime:(d.untilMust?d.untilTime+' 前必須完成':'做到 '+d.untilTime)}</div>${d.untilMust?`<div style="font-size:12px;color:#C62828">${kind==='due'?'必須完成 / Phải hoàn thành':'Phải hoàn thành trước '+d.untilTime+'・若無法在 '+d.untilTime+' 前完成，請馬上反應 / Nếu không kịp xong trước '+d.untilTime+', hãy báo ngay'}</div>`:''}</div>`);
   });
   const head=kind==='due'
     ?`<div style="font-size:20px;font-weight:700;color:#C62828">⏰ 時間到！/ Đã hết giờ!</div><div style="font-size:14px;margin:6px 0 8px">請停止以下工作並回報數量<br><span style="color:#666">Hãy dừng các công việc sau và báo cáo số lượng</span></div>`
