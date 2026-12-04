@@ -1851,8 +1851,14 @@ function renderWorkerMain(){
     <div class="metric"><div class="metric-label">本月完工<br><span style="font-size:10px;color:#bbb">Hoàn thành tháng này</span></div><div class="metric-val">${mDone}</div></div>
     <div class="metric"><div class="metric-label">本月加工累計<br><span style="font-size:10px;color:#bbb">Tổng tiền gia công tháng này</span></div><div class="metric-val">${mEarn}</div>${mSub}</div>
   `;
-  window._untilList=myPending.filter(d=>d.untilTime&&!d.multiDay);
-  window._startList=myPending.filter(d=>d.startTime&&!d.multiDay); // 只看畫面上的卡片 → 被工單順序擋住的，出現後才提醒
+  // 時間提醒只看畫面上的卡片 → 被工單順序、一次一張擋住的，出現後才提醒（不在待辦分頁也要算對）
+  {const gAll=sortPendingGroups(groupPendingByBatch(myPending));
+   const inc=window._oneByOne!==false?todayIncompleteGroups(myAll,twToday):[];
+   const lk=gAll.filter(g=>!g.some(d=>d.freeOrder));
+   const lock=window._oneByOne!==false?(inc.length?lk:lk.slice(1)):[];
+   const vis=gAll.filter(g=>!lock.includes(g)).flat();
+   window._untilList=vis.filter(d=>d.untilTime&&!d.multiDay);
+   window._startList=vis.filter(d=>d.startTime&&!d.multiDay);}
   window._hasPrio=myPending.some(d=>d.priority>0);
   untilCheck();
   if(currentTab!=='pending')return;
@@ -1896,6 +1902,9 @@ function renderWorkerMain(){
   window._lockedGroups=window._oneByOne!==false?(_incomplete.length?_lockable:_lockable.slice(1)):[];
   const _shown=_allGroups.filter(g=>!window._lockedGroups.includes(g));
   window._myVisibleNow=_shown.flat();
+  // 時間提醒視窗（開始時間到、必須完成）只提醒畫面上看得到的工單；還沒輪到的，出現後才提醒
+  window._untilList=window._myVisibleNow.filter(d=>d.untilTime&&!d.multiDay);
+  window._startList=window._myVisibleNow.filter(d=>d.startTime&&!d.multiDay);
   tasks.innerHTML=(()=>{
     const groups=_shown;
     return groups.map(group=>{
@@ -2230,7 +2239,7 @@ function untilCheck(){
   const rows=[];const seen=new Set();
   if(kind==='start')items.slice().sort((a,b)=>a.startTime.localeCompare(b.startTime)).forEach(d=>{
     const k=d.orderName+'|'+(d.orderSpec||'')+'|'+d.startTime;if(seen.has(k))return;seen.add(k);
-    rows.push(`<div style="padding:8px 0;border-top:0.5px solid #eee;font-size:15px"><b>${annEsc(d.orderName)}</b>${d.orderSpec?` <span style="color:#888;font-size:13px">${annEsc(d.orderSpec)}</span>`:''}<div style="font-size:18px;font-weight:700;color:#1565C0">▶ ${d.startTime} 到了，請開始做</div><div style="font-size:12px;color:#1565C0">Đã đến ${d.startTime}, hãy bắt đầu làm ${annEsc(d.orderName)}</div>${d.untilTime?`<div style="font-size:13px;font-weight:700;color:${d.untilMust?'#C62828':'#E65100'};margin-top:2px">⏰ ${d.untilMust?d.untilTime+' 前必須完成':'做到 '+d.untilTime}</div>`:''}</div>`);
+    rows.push(`<div style="padding:8px 0;border-top:0.5px solid #eee;font-size:15px"><b>${annEsc(d.orderName)}</b>${d.orderSpec?` <span style="color:#888;font-size:13px">${annEsc(d.orderSpec)}</span>`:''}<div style="font-size:18px;font-weight:700;color:#1565C0">▶ ${d.startTime} 到了，請開始做</div><div style="font-size:12px;color:#1565C0">Đã đến ${d.startTime}, hãy bắt đầu làm ${annEsc(d.orderName)}</div>${d.untilTime?`<div style="font-size:13px;font-weight:700;color:${d.untilMust?'#C62828':'#E65100'};margin-top:2px">⏰ ${d.untilMust?d.untilTime+' 前必須完成':'做到 '+d.untilTime}</div>${d.untilMust?`<div style="font-size:12px;color:#C62828">若無法在 ${d.untilTime} 前完成，請馬上反應 / Nếu không kịp xong trước ${d.untilTime}, hãy báo ngay</div>`:''}`:''}</div>`);
   });
   else items.slice().sort((a,b)=>a.untilTime.localeCompare(b.untilTime)).forEach(d=>{
     const k=d.orderName+'|'+(d.orderSpec||'')+'|'+d.untilTime;if(seen.has(k))return;seen.add(k);
