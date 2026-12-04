@@ -2111,7 +2111,10 @@ function grpComplete(g){
   if(left<=0)return true;
   const share=myShareQty(g);
   const rep=g.reduce((a,d)=>a+(d.doneQty||0)+(d.defectQty||0)+(d.shortageQty||0),0);
-  return!!share&&rep>=share;
+  if(share)return rep>=share;
+  // 一起做的單（沒填每人數量）：整張做到 95% 以上就算做完（例如 1000 支做到 995，差幾支不卡住）
+  const total=ords.reduce((a,o)=>a+(o.qty||0),0);
+  return total>0&&left<=total*0.05;
 }
 function todayIncompleteGroups(myAll,today){
   const wd=d=>d.effectiveDate||toTW(d.createdAt,false);
