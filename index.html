@@ -4321,9 +4321,9 @@ function buildWorkerProgress(date){
       const last=list.map(d=>d.lastReportAt||'').sort().pop()||'';
       const stepTxt=step?`第${step}道${f.stepName?' '+f.stepName:''}`:'';
       const overdue=!!(until&&isToday&&!done&&nowHM>until.t);
-      return{list,name:f.orderName||'',spec:f.orderSpec||'',n:list.length,rep,target,team,mates,left,totalQty,done,forced,seq,sk,until,overdue,last,stepTxt,multi:list.some(d=>d.multiDay)};
+      return{list,name:f.orderName||'',spec:f.orderSpec||'',n:list.length,rep,target,team,mates,left,totalQty,done,forced,seq,sk,until,overdue,last,stepTxt,multi:list.some(d=>d.multiDay),free:list.some(d=>d.freeOrder)};
     }).sort((a,b)=>a.sk.localeCompare(b.sk));
-    const cur=groups.find(g=>!g.done);if(cur)cur.current=true;
+    const cur=groups.find(g=>!g.done&&!g.free);if(cur)cur.current=true; // 「不用依序」的不佔順序，跟員工手機一樣
     const c=cis.find(x=>x.worker===w)||null;
     const fullLeave=!!(c&&c.leave&&c.status!=='拒絕');
     const parts=((c&&c.partLeaves)||[]).filter(x=>x.status!=='拒絕');
@@ -4339,6 +4339,7 @@ function buildWorkerProgress(date){
 function wpChip(g,compact){
   const qty=g.team?(g.mates.length>1?`${g.mates.length} 人一起・全部還有 ${g.left}（本人回報 ${g.rep}）`:`${g.rep}/${g.rep+g.left}`):`${g.rep}/${g.target}`;
   const st=g.done?{bg:'#E8F5E9',c:'#2E7D32',b:'#A5D6A7',tag:g.forced&&!(g.target&&g.rep>=g.target)?'強制完成':'完成'}
+    :g.free?{bg:'#F3E5F5',c:'#6A1B9A',b:'#BA68C8',tag:g.rep?'不用依序・回報過一次，員工待辦已收起':'不用依序・員工一直看得到'}
     :g.current?{bg:'#E3F2FD',c:'#0D47A1',b:'#1565C0',tag:g.rep?'做到這張':'現在做這張（還沒回報）'}
     :{bg:'#F5F5F5',c:'#757575',b:'#E0E0E0',tag:'還沒輪到'};
   if(g.team&&!g.done)st.bg=g.current?'#FFF8E1':st.bg;
@@ -4354,9 +4355,9 @@ function wpHtml(rows,date,compact){
   const isToday=date===twToday();
   const head=`${isToday?'今天':dispWdLabel(date)}　${nIn} 人打卡　${nDisp} 張派工`;
   if(!rows.length)return`<div style="color:#aaa;padding:8px 0">${head}　這天沒有派工也沒有打卡</div>`;
-  return`<div style="font-size:11px;color:#999;margin-bottom:4px">${head}　<span style="color:#2E7D32">綠＝完成</span>　<span style="color:#1565C0">藍框＝現在做這張</span>　灰＝還沒輪到　<span style="color:#F9A825">黃底＝大家一起做</span>${compact?'':'　・點員工名字，下面明細只看他'}</div>`+
+  return`<div style="font-size:11px;color:#999;margin-bottom:4px">${head}　<span style="color:#2E7D32">綠＝完成</span>　<span style="color:#1565C0">藍框＝現在做這張</span>　灰＝還沒輪到　<span style="color:#F9A825">黃底＝大家一起做</span>　<span style="color:#6A1B9A">紫＝不用依序</span>${compact?'':'　・點員工名字，下面明細只看他'}</div>`+
   rows.map(r=>{
-    const shown=compact?r.groups.filter(g=>g.current||(!g.done&&g.overdue)):r.groups;
+    const shown=compact?r.groups.filter(g=>g.current||(!g.done&&(g.overdue||(g.free&&!g.rep)))):r.groups;
     const rest=compact?r.groups.length-shown.length:0;
     return`<div style="display:flex;gap:10px;align-items:flex-start;padding:${compact?4:7}px 0;border-top:1px solid #f0f0f0">
       <div style="min-width:${compact?74:90}px">
