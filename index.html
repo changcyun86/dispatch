@@ -126,6 +126,7 @@ textarea{resize:vertical;min-height:70px}
 <!-- 訂單管理 -->
 <!-- 管理員待辦事項（所有分頁上方；兩台電腦共用 system/adminTodos） -->
 <div id="todo-bar" style="max-width:1400px;margin:0 auto;padding:0.75rem 1.25rem 0"></div>
+<div id="nomat-alert" style="max-width:1400px;margin:0 auto;padding:0 1.25rem"></div>
 <div id="pg-orders" class="page active">
   <div id="wp-home" style="margin-bottom:0.75rem"></div>
   <div id="rs-note-orders" style="display:none;font-size:12px;color:#555;background:#FFF8E1;border:1px solid #FFE082;border-radius:8px;padding:6px 12px;margin-bottom:8px"></div>
@@ -343,33 +344,38 @@ textarea{resize:vertical;min-height:70px}
       <label style="margin-top:12px">指派員工（可多選）</label>
       <div id="d-worker-checks" onchange="prodDispatchEst();renderDispatchLog();dQtyHint()" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:6px;margin-top:4px;max-height:150px;overflow-y:auto;padding:4px;border:1px solid #e0e0e0;border-radius:8px;background:#fafafa"></div>
       <div id="d-est-combo" style="display:none;font-size:12px;color:#1565C0;margin-top:6px"></div>
-      <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;margin-top:8px">
+      <div style="display:grid;grid-template-columns:minmax(150px,1fr) 2fr;gap:12px;margin-top:8px">
         <div>
           <label>生效日期 <span style="color:#aaa;font-weight:400">（預設今天）</span></label>
-          <input type="date" id="d-effective-date" style="margin-top:4px" onchange="dPreviewVis()" oninput="dPreviewVis()">
+          <input type="date" id="d-effective-date" style="margin-top:4px" onchange="dPreviewVis();dMoreSum()" oninput="dPreviewVis()">
           <label id="d-preview-wrap" style="display:none;align-items:center;gap:4px;margin-top:4px;font-size:12px;color:#1565C0;cursor:pointer"><input type="checkbox" id="d-preview" style="width:auto;margin:0"> 👁 讓員工提前看到（派工後員工就能在「預告」看到）</label>
         </div>
         <div>
-          <label>派工數量 <span style="color:#aaa;font-weight:400">（選填）</span></label>
-          <input type="number" id="d-assign-qty" min="1" placeholder="不填＝大家一起做完剩餘" style="margin-top:4px" oninput="prodDispatchEst();dQtyHint()">
-        </div>
-        <div>
-          <label>工單順序 <span style="color:#aaa;font-weight:400">（選填）</span></label>
-          <input type="number" id="d-sequence" min="1" placeholder="如：1、2、3" style="margin-top:4px">
+          <label>派工數量</label>
+          <!-- 派工數量三選一（2026/12）：大家一起做／每人各做 N／合計 N 平分。d-assign-qty 是換算後的「每人數量」，給估算與舊程式用 -->
+          <div id="d-qty-mode" onchange="dQtyHint();prodDispatchEst()" oninput="dQtyHint();prodDispatchEst()" style="display:flex;flex-direction:column;gap:4px;margin-top:4px;font-size:13px">
+            <label style="display:flex;align-items:center;gap:6px;margin:0;cursor:pointer"><input type="radio" name="d-qm" value="team" checked style="width:auto;margin:0"> 大家一起做完剩餘（不用填）</label>
+            <label style="display:flex;align-items:center;gap:6px;margin:0;cursor:pointer"><input type="radio" name="d-qm" value="each" style="width:auto;margin:0"> 每人各做 <input type="number" id="d-each-qty" min="1" style="width:90px;margin:0;padding:3px 6px" onfocus="dQmPick('each')"> 支</label>
+            <label style="display:flex;align-items:center;gap:6px;margin:0;cursor:pointer"><input type="radio" name="d-qm" value="total" style="width:auto;margin:0"> 合計 <input type="number" id="d-total-qty" min="1" style="width:90px;margin:0;padding:3px 6px" onfocus="dQmPick('total')"> 支，平分給每人</label>
+          </div>
+          <input type="hidden" id="d-assign-qty" value="">
         </div>
       </div>
       <div id="d-qty-hint" style="display:none;font-size:13px;border-radius:8px;padding:6px 10px;margin-top:6px"></div>
-      <div style="display:flex;align-items:center;gap:12px;margin-top:10px;flex-wrap:wrap;font-size:13px">
-        <label style="display:flex;align-items:center;gap:6px;margin:0;cursor:pointer;color:#00695C" title="員工一次只看到一張工單時，勾這個的工單會直接顯示、不用等前一張回報"><input type="checkbox" id="d-free-order" style="width:auto;margin:0"> 🔓 不用依序（直接顯示）</label>
-        <label style="display:flex;align-items:center;gap:6px;margin:0;cursor:pointer"><input type="checkbox" id="d-multiday" style="width:auto;margin:0" onchange="document.getElementById('d-maxdays-wrap').style.display=this.checked?'flex':'none'"> 多日工作</label>
-        <span id="d-maxdays-wrap" style="display:none;align-items:center;gap:6px">天數上限 <input type="number" id="d-maxdays" min="2" value="2" style="width:70px;margin:0"> 天 <span style="color:#aaa;font-size:11px">（最多可按「還在做」上限減 1 次，最後一天必須回報數量）</span></span>
-        <span style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">▶ 幾點開始 <span id="d-start-time-box"></span></span>
-        <span style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">⏰ 做到幾點 <span id="d-until-time-box"></span>
-          <label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;color:#C62828"><input type="checkbox" id="d-until-must" style="width:auto;margin:0"> 必須做完</label>
-          <span style="color:#aaa;font-size:11px">（選填，多日工作不適用）</span></span>
-      </div>
-      <label>備註 <span style="color:#aaa;font-weight:400">（選填）</span></label>
-      <textarea id="d-note" placeholder="填寫備註說明...（可不填）" style="min-height:60px"></textarea>
+      <details id="d-more" style="margin-top:10px;border:1px solid #e0e0e0;border-radius:8px;padding:6px 10px;background:#fafafa" onchange="dMoreSum()" oninput="dMoreSum()">
+        <summary style="cursor:pointer;font-size:13px;font-weight:600;color:#555">⚙ 更多設定 <span id="d-more-sum" style="font-weight:400;color:#1565C0"></span></summary>
+        <div style="display:flex;align-items:center;gap:12px;margin-top:8px;flex-wrap:wrap;font-size:13px">
+          <label style="display:flex;align-items:center;gap:6px;margin:0;cursor:pointer;color:#00695C" title="員工一次只看到一張工單時，勾這個的工單會直接顯示、不用等前一張回報"><input type="checkbox" id="d-free-order" style="width:auto;margin:0"> 🔓 不用依序（直接顯示）</label>
+          <label style="display:flex;align-items:center;gap:6px;margin:0;cursor:pointer"><input type="checkbox" id="d-multiday" style="width:auto;margin:0" onchange="document.getElementById('d-maxdays-wrap').style.display=this.checked?'flex':'none'"> 多日工作</label>
+          <span id="d-maxdays-wrap" style="display:none;align-items:center;gap:6px">天數上限 <input type="number" id="d-maxdays" min="2" value="2" style="width:70px;margin:0"> 天 <span style="color:#aaa;font-size:11px">（最多可按「還在做」上限減 1 次，最後一天必須回報數量）</span></span>
+          <span style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">▶ 幾點開始 <span id="d-start-time-box"></span></span>
+          <span style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">⏰ 做到幾點 <span id="d-until-time-box"></span>
+            <label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;color:#C62828"><input type="checkbox" id="d-until-must" style="width:auto;margin:0"> 必須做完</label>
+            <span style="color:#aaa;font-size:11px">（多日工作不適用）</span></span>
+        </div>
+        <label>備註 <span style="color:#aaa;font-weight:400">（員工卡片上會顯示）</span></label>
+        <textarea id="d-note" placeholder="填寫備註說明...（可不填）" style="min-height:50px"></textarea>
+      </details>
       <div style="margin-top:14px"><button class="btn btn-primary btn-sm" onclick="createDispatch()">確認派工</button></div>
     </div>
     <div class="card">
@@ -1346,7 +1352,7 @@ const RS={mode:'loading',HOT_DAYS:7,NEW_DAYS:7,CHUNK:30,
   dirty:new Set(),timer:null,writing:new Set(),hotFrom:''};
 const RS_RENDER={
   orders:()=>{renderOrders();renderDispatchOrders();updateSysInfo();},
-  dispatches:()=>{renderOrders();renderDispatchLog();renderWorkerProgress();renderDispatchOrders();updateSysInfo();renderNoteAlerts();renderConfirmReports();renderStillList();},
+  dispatches:()=>{renderOrders();renderDispatchLog();renderWorkerProgress();renderNoMatAlert();renderDispatchOrders();updateSysInfo();renderNoteAlerts();renderConfirmReports();renderStillList();},
   checkins:()=>{renderCheckins();renderWorkerProgress();renderLeaveApproval();renderOrders();renderDispatchOrders();}, // 打卡會影響多日工作是否延續
   shipments:()=>{renderShipping();}
 };
@@ -1671,6 +1677,7 @@ async function rsStart(){
     rsListen('dispatches','d:report',db.collection('dispatches').where('lastReportAt','>=',new Date(Date.now()-RS.HOT_DAYS*864e5).toISOString()));
     rsListen('dispatches','d:scheduled',db.collection('dispatches').where('effectiveDate','>=',rsTWDate(0)));
     rsListen('dispatches','d:adjust',db.collection('dispatches').where('adjustStatus','==','待確認')); // 員工申請調整：不管多久以前都要顯示
+    rsListen('dispatches','d:nomat',db.collection('dispatches').where('noMaterialOpen','==',true)); // 員工按「沒有料了」：不管日期都要顯示
     rsListen('dispatches','d:needConfirm',db.collection('dispatches').where('needConfirm','==',true)); // 員工回報／修改後還沒確認：不管多久以前都要顯示
     rsListen('checkins','c:hot',db.collection('checkins').where('date','>=',RS.hotFrom));
     rsListen('checkins','c:leave',db.collection('checkins').where('status','==','待審核')); // 待審核的請假：不管日期都要顯示
@@ -3839,6 +3846,7 @@ function initDispatchForm(){
   const el=document.getElementById('d-effective-date');
   // 空白、或還停留在前幾天（例如管理端從昨天開著沒關）→ 改回今天；預約的未來日期保留
   if(el&&(!el.value||el.value<today))el.value=today;
+  try{dMoreSum();}catch(e){}
 }
 window._selectedOrderIds=new Set(); // 複選訂單
 window._boxRemovedIds=new Set();   // 在「已選訂單」區塊取消勾選的訂單：保留顯示，方便再勾回
@@ -3864,6 +3872,7 @@ function grpStepIsAuto(key){return!(key in window._grpStep);}
 window.grpStepSet=function(key,v){window._grpStep[key]=parseInt(v)||0;updateSelectedInfo();};
 // 派工時各組的排列順序（只算勾選中的組，依區塊內的先後編 1、2、3…）；沒勾「依此順序排列」→ 空
 function grpPrioMap(){
+  return{}; // 2026/12 簡化：不再寫排列順序號碼；同一次派工依區塊先後建立，員工端照建立先後排列
   if(!window._grpPrioOn)return{};
   const ids=[...window._selectedOrderIds];
   const live=new Set(window.DB.orders.filter(o=>ids.includes(o.id)).map(o=>grpKeyOfOrder(o)));
@@ -4034,18 +4043,18 @@ function updateSelectedInfo(){
   const gList=window._grpOrder.map(k=>({...groups[k],key:k}));
   const onList=gList.filter(g=>g.on>0);
   const onGroups=onList.length;
-  const prioOn=window._grpPrioOn&&onGroups>=2;
+  const prioOn=onGroups>=2; // 同一次派好幾個品名：區塊的先後＝員工做的順序
   const prioNo={};onList.forEach((g,i)=>prioNo[g.key]=i+1);
   const keyEsc=k=>k.replace(/\\/g,'\\\\').replace(/'/g,"\\'").replace(/"/g,'&quot;');
   info.style.display='block';
   info.innerHTML=`<div style="font-size:12px;font-weight:600;color:#185FA5;margin-bottom:6px">已選 ${ids.length} 筆訂單 → ${onGroups} 組派工${removed.length?` <span style="font-weight:400;color:#888">（已取消 ${removed.length} 筆，可再勾回）</span>`:''}</div>`+
-    (onGroups>=2?`<label style="display:flex;align-items:center;gap:6px;font-size:12px;color:#1565C0;margin:0 0 6px;cursor:pointer"><input type="checkbox" style="width:auto;margin:0" ${window._grpPrioOn?'checked':''} onchange="grpPrioToggle(this.checked)"> 依此順序排列（員工全部看得到，依 ①②③ 由上往下排列；用 ↑↓ 調整先後）</label>`:'')+
+    (onGroups>=2?`<div style="font-size:12px;color:#1565C0;margin:0 0 6px">員工照 ①②③ 的順序做（先勾的排前面；用 ↑↓ 調整）</div>`:'')+dUnrepHtml(ids)+
     gList.map((g,gi)=>`<div style="background:${g.on?'#fff':'#f5f5f5'};border-radius:6px;padding:5px 8px;margin-bottom:4px;font-size:11px;color:#555">
       ${prioOn?`<span style="display:inline-flex;gap:2px;margin-right:4px;vertical-align:middle">
         <button class="btn btn-sm" style="padding:0 6px;font-size:11px;line-height:18px" ${gi===0?'disabled':''} onclick="grpMove('${keyEsc(g.key)}',-1)">↑</button>
         <button class="btn btn-sm" style="padding:0 6px;font-size:11px;line-height:18px" ${gi===gList.length-1?'disabled':''} onclick="grpMove('${keyEsc(g.key)}',1)">↓</button></span>`:''}
       ${prioOn&&g.on?`<span style="background:#1565C0;color:#fff;border-radius:10px;padding:0 7px;font-weight:700;margin-right:4px">${prioNo[g.key]}</span>`:''}
-      <span style="font-weight:600;color:${g.on?'#1a1a1a':'#aaa'}">${g.name}</span>${g.spec?` <span style="color:#aaa">(${g.spec})</span>`:''} ／ $${g.step?g.steps[g.step-1].price:g.price} ／ ${g.step?`工序${g.step}剩餘`:'合計剩餘'} <strong style="color:${g.on?'#185FA5':'#aaa'}">${g.totalQty}</strong> 件
+      <span style="font-weight:600;color:${g.on?'#1a1a1a':'#aaa'}">${g.name}</span>${g.spec?` <span style="color:#aaa">(${g.spec})</span>`:''}${g.steps&&g.step?` <span style="background:#4527A0;color:#fff;border-radius:10px;padding:0 8px;font-weight:700;font-size:12px">→ 第${g.step}道${g.steps[g.step-1].name?' '+dueEsc(g.steps[g.step-1].name):''}</span>`:''} ／ $${g.step?g.steps[g.step-1].price:g.price} ／ ${g.step?`工序${g.step}剩餘`:'合計剩餘'} <strong style="color:${g.on?'#185FA5':'#aaa'}">${g.totalQty}</strong> 件
       ${g.steps?`<div style="margin:4px 0 2px;display:flex;align-items:center;gap:6px;flex-wrap:wrap"><span style="color:#4527A0;font-weight:600">🔧 分工</span>
         <select style="width:auto;margin:0;padding:2px 6px;font-size:12px;border-color:${g.step?'#7E57C2':'#ddd'}" onchange="grpStepSet('${keyEsc(g.key)}',this.value)">
           <option value="0"${g.step?'':' selected'}>不分工（$${g.price}，一人做完全部）</option>
@@ -4063,20 +4072,68 @@ function updateSelectedInfo(){
   prodDispatchEst();dQtyHint();
 }
 // 派工數量說明：派幾個人、每人要做多少，派之前先講清楚（員工端卡片也是同樣的說法）
+function dQmGet(){
+  const m=(document.querySelector('input[name="d-qm"]:checked')||{}).value||'team';
+  const each=parseInt(document.getElementById('d-each-qty')?.value)||0,total=parseInt(document.getElementById('d-total-qty')?.value)||0;
+  return{m,each,total};
+}
+window.dQmPick=function(m){const r=document.querySelector(`input[name="d-qm"][value="${m}"]`);if(r&&!r.checked){r.checked=true;dQtyHint();prodDispatchEst();}};
+// 「更多設定」收起時，標題旁列出已設定的項目，避免忘記
+window.dMoreSum=function(){
+  const el=document.getElementById('d-more-sum');if(!el)return;
+  const a=[];
+  if(document.getElementById('d-free-order')?.checked)a.push('不用依序');
+  if(document.getElementById('d-multiday')?.checked)a.push('多日 '+(document.getElementById('d-maxdays')?.value||'')+' 天');
+  const st=untilPickerVal('d-start-time'),ut=untilPickerVal('d-until-time');
+  if(st)a.push(st+' 開始');if(ut)a.push((document.getElementById('d-until-must')?.checked?ut+' 前必須做完':'做到 '+ut));
+  if((document.getElementById('d-note')?.value||'').trim())a.push('有備註');
+  el.textContent=a.length?'（已設定：'+a.join('、')+'）':'（不用依序、多日、時間、備註）';
+};
+// 派工前：同一張單之前派給的人還沒回報 → 剩餘數量可能不準（例如昨天有人做了沒報），先補登或確認
+const _dOrdSub=new Map();
+function dEnsureOrderDisp(id){
+  if(RS.mode!=='scoped'||!id||_dOrdSub.has(id))return;
+  _dOrdSub.set(id,rsListen('dispatches','d:ord:'+id,db.collection('dispatches').where('orderId','==',id)));
+}
+function dUnrepList(ids){
+  const today=twToday();
+  return window.DB.dispatches.filter(d=>ids.includes(d.orderId)&&d.worker&&dispWorkDate(d)<today&&!multiActiveToday(d)
+    &&!((d.doneQty||0)+(d.defectQty||0)+(d.shortageQty||0))&&!d.groupReportedAt&&!d.noReportOk)
+    .sort((a,b)=>dispWorkDate(a).localeCompare(dispWorkDate(b)));
+}
+function dUnrepHtml(ids){
+  ids.forEach(dEnsureOrderDisp);
+  const L=dUnrepList(ids);if(!L.length)return'';
+  return`<div style="background:#FFEBEE;border:1px solid #EF9A9A;border-radius:6px;padding:6px 8px;margin-bottom:6px;font-size:12px;color:#B71C1C">
+    <div style="font-weight:700">⚠ 之前派到這些訂單的人還沒回報，上面的剩餘數量可能不準</div>
+    <div style="color:#888;margin-bottom:2px">有做的請先幫他補登數量；確定沒做就按「沒做」，之後不再提醒。</div>
+    ${L.map(d=>`<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;padding:2px 0">
+      <b>${dueEsc(d.worker)}</b> ${dispWorkDate(d).slice(5).replace('-','/')} ${dueEsc(d.orderName||'')}${d.orderNo?` <span style="color:#888">${dueEsc(d.orderNo)}</span>`:''}${dStep(d)?` 〔第${d.step}道〕`:''}
+      <button class="btn btn-sm" style="padding:0 8px;font-size:11px" onclick="openAdjust('${d.id}')">幫他補登</button>
+      <button class="btn btn-sm" style="padding:0 8px;font-size:11px" onclick="noReportOk('${d.id}')">沒做</button></div>`).join('')}</div>`;
+}
 window.dQtyHint=function(){
+  // 換算「每人數量」放進 d-assign-qty（合計平分：無條件進位，實際派工時多出來的分給前面的人）
+  {const q=dQmGet(),n=document.querySelectorAll('#d-worker-checks input:checked').length||1;
+   const v=q.m==='each'?q.each:q.m==='total'&&q.total?Math.ceil(q.total/n):0;
+   const h=document.getElementById('d-assign-qty');if(h)h.value=v||'';}
   const el=document.getElementById('d-qty-hint');if(!el)return;
   const ws=[...document.querySelectorAll('#d-worker-checks input:checked')].map(c=>c.value);
   const os=window.DB.orders.filter(o=>window._selectedOrderIds.has(o.id));
   if(!ws.length||!os.length){el.style.display='none';return;}
   const R=os.reduce((a,o)=>{const k=grpStepOf(grpKeyOfOrder(o),o),st=orderSteps(o);return a+(k&&st?stepLeft(o,k,st.length):Math.max(0,o.qty-((o.done||0)+(o.defect||0)+(o.shortage||0))));},0);
-  const q=parseInt(document.getElementById('d-assign-qty').value)||0,n=ws.length;
+  const q=parseInt(document.getElementById('d-assign-qty').value)||0,n=ws.length,qm=dQmGet();
   el.style.display='block';
-  if(q){el.style.background='#E8F5E9';el.style.color='#1B5E20';
+  if(qm.m==='total'&&qm.total){el.style.background='#E8F5E9';el.style.color='#1B5E20';
+    const b=Math.floor(qm.total/n),r=qm.total%n;
+    el.innerHTML=`合計 ${qm.total} 支平分給 ${n} 人：${r?`${ws.slice(0,r).join('、')} 各 ${b+1}，${ws.slice(r).join('、')||''}${n>r?` 各 ${b}`:''}`:`每人 ${b}`}。員工卡片會寫：<b>你要做 ${b}${r?'～'+(b+1):''} 支</b>`+(qm.total>R?`　<span style="color:#C62828">⚠ 合計超過剩餘 ${R}</span>`:`／剩餘 ${R}`);}
+  else if(qm.m!=='team'&&!q){el.style.background='#FFF3E0';el.style.color='#E65100';el.innerHTML='請填數量';}
+  else if(q){el.style.background='#E8F5E9';el.style.color='#1B5E20';
     el.innerHTML=`員工卡片會寫：<b>你要做 ${q} 支</b>（每人各自）。${n} 人合計 ${q*n}／剩餘 ${R}`+(q*n>R?`　<span style="color:#C62828">⚠ 合計超過剩餘，先回報的先算，最後的人可能做不到 ${q}</span>`:'');}
   else if(n>1){el.style.background='#FFF8E1';el.style.color='#8D6E00';
     const each=Math.ceil(R/n);
     el.innerHTML=`沒填數量：員工卡片會寫「<b>${n} 人一起做，全部還有 ${R} 支</b>（不是每人 ${R}）」。
-      要每人各做一定數量，請填數量 <button class="btn btn-sm" style="margin-left:6px" onclick="document.getElementById('d-assign-qty').value=${each};prodDispatchEst();dQtyHint()">平均分配：每人 ${each}</button>`;}
+      要每人各做一定數量 <button class="btn btn-sm" style="margin-left:6px" onclick="document.getElementById('d-total-qty').value=${R};dQmPick('total');dQtyHint();prodDispatchEst()">把剩餘 ${R} 平分（每人約 ${each}）</button>`;}
   else{el.style.background='#E3F2FD';el.style.color='#185FA5';el.innerHTML=`員工卡片會寫：<b>全部還有 ${R} 支</b>（只有他一個人做）`;}
 };
 window.createDispatch=async function(){
@@ -4096,10 +4153,13 @@ window.createDispatch=async function(){
     const ip=window.DB.orders.filter(o=>ids.includes(o.id)&&isInProgressOrder(o)&&!stepFree(o));
     if(ip.length&&effectiveDate<=today)return alert(`以下訂單今天還在加工中，只能預派到明天以後（請把「生效日期」改成明天以後）：\n\n${ip.map(o=>'・'+o.name+(o.orderno?'（'+o.orderno+'）':'')).join('\n')}\n\n今天要加人，請到訂單明細用「加派員工」。`);
   }
-  const sequenceVal=document.getElementById('d-sequence').value;
-  const sequence=sequenceVal?parseInt(sequenceVal):null;
-  const assignQtyInput=document.getElementById('d-assign-qty').value;
-  const customAssignQty=assignQtyInput?parseInt(assignQtyInput):null;
+  const sequence=null; // 2026/12 簡化：不再填工單順序；同一次派工依區塊先後、不同次依派工先後
+  const qm=dQmGet();
+  if(qm.m==='each'&&!(qm.each>=1))return alert('請填「每人各做」的數量，或改選「大家一起做」');
+  if(qm.m==='total'&&!(qm.total>=1))return alert('請填「合計」的數量，或改選「大家一起做」');
+  // 每人數量：合計平分時，除不盡的多 1 支給前面的人
+  const qtyFor=wi=>qm.m==='each'?qm.each:qm.m==='total'?Math.floor(qm.total/selectedWorkers.length)+(wi<qm.total%selectedWorkers.length?1:0):null;
+  const customAssignQty=qm.m==='team'?null:1; // 只用來判斷有沒有填每人數量；實際數量看 qtyFor
   const multiDay=!!document.getElementById('d-multiday')?.checked;
   const freeAll=!!document.getElementById('d-free-order')?.checked; // 不用依序：員工直接看到（品名資料庫設定的也算）
   const maxDays=parseInt(document.getElementById('d-maxdays')?.value)||0;
@@ -4130,7 +4190,9 @@ window.createDispatch=async function(){
   });
   // 每組每張訂單各自建立一筆 dispatch，共用 batchId
   const prioMap=grpPrioMap(); // 排列順序（priority）：有勾「依此順序排列」才寫入
-  for(const [gkey,g] of Object.entries(groups)){
+  // 依「已選訂單」區塊的先後建立（員工端照建立先後排列 → 這就是做的順序）
+  const gOrder=[...window._grpOrder.filter(k=>groups[k]),...Object.keys(groups).filter(k=>!window._grpOrder.includes(k))];
+  for(const gkey of gOrder){const g=groups[gkey];
     const prioField=prioMap[gkey]?{priority:prioMap[gkey]}:{};
     const isReDispatch=g.orders.some(o=>(o.done||0)+(o.defect||0)+(o.shortage||0)>0);
     const isSameNameGroup=g.orders.length>1; // 同品名合併群組標記
@@ -4143,7 +4205,8 @@ window.createDispatch=async function(){
         if(o.stepCount!==g.steps.length||JSON.stringify(o.stepNames||[])!==JSON.stringify(names)){
           await db.collection('orders').doc(o.id).update({stepCount:g.steps.length,stepNames:names});o.stepCount=g.steps.length;o.stepNames=names;}}
       const remaining=sx?stepLeft(o,g.step,g.steps.length):Math.max(0,o.qty-((o.done||0)+(o.defect||0)+(o.shortage||0)));
-      for(const worker of selectedWorkers){
+      for(const [wi,worker] of selectedWorkers.entries()){
+        const myQ=qtyFor(wi);
         await saveDispatch({
           id:genId('D'),
           isMerged:isSameNameGroup,  // 標記屬於同品名合併群組
@@ -4156,8 +4219,10 @@ window.createDispatch=async function(){
           ...stepFields,
           worker,
           // 2026/11：多張同品名合併時，派工數量＝每人在這張合併卡片的總量（groupQty）；各訂單仍以剩餘量為上限，回報依接單日期分配
-          assignQty:(customAssignQty!==null&&!isSameNameGroup)?customAssignQty:remaining,
-          ...((customAssignQty!==null&&isSameNameGroup)?{groupQty:customAssignQty}:{}),
+          assignQty:(customAssignQty!==null&&!isSameNameGroup)?myQ:remaining,
+          qtyMode:customAssignQty!==null?'each':'left', // each＝每人各自要做的數量；left＝沒填，只是派工當時訂單剩餘量（大家一起做）
+          ...(qm.m==='total'?{qtyTotal:qm.total}:{}),
+          ...((customAssignQty!==null&&isSameNameGroup)?{groupQty:myQ}:{}),
           batchId,
           groupName:isSameNameGroup?g.name:'', // 群組品名，供 worker.html grouped 顯示用
           doneQty:0,defectQty:0,shortageQty:0,
@@ -4171,8 +4236,9 @@ window.createDispatch=async function(){
   }
   ldRecord(ids.map(id=>window.DB.orders.find(o=>o.id===id)?.name),effectiveDate,selectedWorkers,batchId,new Date().toISOString());
   document.getElementById('d-note').value='';
-  document.getElementById('d-sequence').value='';
   document.getElementById('d-assign-qty').value='';
+  {const t=document.querySelector('input[name="d-qm"][value="team"]');if(t)t.checked=true;['d-each-qty','d-total-qty'].forEach(id=>{const e=document.getElementById(id);if(e)e.value='';});}
+  {const m=document.getElementById('d-more');if(m)m.open=false;}
   dUntilInit();{const um=document.getElementById('d-until-must');if(um)um.checked=false;}
   {const pv=document.getElementById('d-preview');if(pv)pv.checked=false;}dPreviewVis();
   {const fo=document.getElementById('d-free-order');if(fo)fo.checked=false;}
@@ -4183,6 +4249,7 @@ window.createDispatch=async function(){
   window._selectedOrderIds=new Set();
   window._boxRemovedIds=new Set();
   window._grpOrder=[];window._grpPrioOn=false;window._grpStep={};
+  dMoreSum();
   renderDispatchOrders();
   renderDispatchLog();
   const totalOrders=ids.length;
@@ -4266,6 +4333,8 @@ function renderPendingDispatch(){
 // ══ 訂單已做完，但有人沒回報（2026/12）══════════════════════════════
 // 一起做的單：其他人回報已達訂單數量，某人沒回報 → 員工端他的卡片自動消失、不能再回報。
 // 列給管理員確認：他真的沒做，還是別人多報了（用「調整」移數量）。按「確認沒問題」就不再提醒（派工 noReportOk）。
+// 每人數量：派工時有填才算（qtyMode='left' 是沒填、只記下當時剩餘量，大家一起做）；舊資料沒有 qtyMode → 照舊判斷
+function dShareQ(d,o){if(!d||d.qtyMode==='left')return 0;return d.assignQty>0&&(!o||d.assignQty<o.qty)?d.assignQty:0;}
 function noReportList(){
   const today=twToday(),from=rsAddDays(today,-14);
   return window.DB.dispatches.filter(d=>{
@@ -4303,7 +4372,7 @@ function buildWorkerProgress(date){
       const orders=[...new Set(list.map(d=>d.orderId))].map(id=>window.DB.orders.find(o=>o.id===id)).filter(Boolean);
       const rep=list.reduce((a,d)=>a+repOf(d),0);
       const gq=Math.max(0,...list.map(d=>d.groupQty||0));
-      const shareOf=d=>{const o=window.DB.orders.find(x=>x.id===d.orderId);return d.assignQty>0&&(!o||d.assignQty<o.qty)?d.assignQty:0;};
+      const shareOf=d=>dShareQ(d,window.DB.orders.find(x=>x.id===d.orderId));
       let target=0,team=false;
       if(gq>0)target=gq;
       else if(list.every(d=>shareOf(d)>0))target=list.reduce((a,d)=>a+shareOf(d),0);
@@ -4323,7 +4392,7 @@ function buildWorkerProgress(date){
       const overdue=!!(until&&isToday&&!done&&nowHM>until.t);
       return{list,name:f.orderName||'',spec:f.orderSpec||'',n:list.length,rep,target,team,mates,left,totalQty,done,forced,seq,sk,until,overdue,last,stepTxt,multi:list.some(d=>d.multiDay),free:list.some(d=>d.freeOrder)};
     }).sort((a,b)=>a.sk.localeCompare(b.sk));
-    const cur=groups.find(g=>!g.done&&!g.free);if(cur)cur.current=true; // 「不用依序」的不佔順序，跟員工手機一樣
+    const cur=groups.find(g=>!g.done&&!g.free&&g.rep>0&&g.last&&toTW(g.last,false)===date)||groups.find(g=>!g.done&&!g.free);if(cur)cur.current=true; // 「不用依序」的不佔順序，跟員工手機一樣
     const c=cis.find(x=>x.worker===w)||null;
     const fullLeave=!!(c&&c.leave&&c.status!=='拒絕');
     const parts=((c&&c.partLeaves)||[]).filter(x=>x.status!=='拒絕');
@@ -4336,7 +4405,7 @@ function buildWorkerProgress(date){
     return{w,groups,n:mine.length,doneN:groups.filter(g=>g.done).length,last,flags,inTime:c&&c.inTime||'',outTime:c&&c.outTime||''};
   });
 }
-function wpChip(g,compact){
+function wpChip(g,compact,mv){
   const qty=g.team?(g.mates.length>1?`${g.mates.length} 人一起・全部還有 ${g.left}（本人回報 ${g.rep}）`:`${g.rep}/${g.rep+g.left}`):`${g.rep}/${g.target}`;
   const st=g.done?{bg:'#E8F5E9',c:'#2E7D32',b:'#A5D6A7',tag:g.forced&&!(g.target&&g.rep>=g.target)?'強制完成':'完成'}
     :g.free?{bg:'#F3E5F5',c:'#6A1B9A',b:'#BA68C8',tag:g.rep?'不用依序・回報過一次，員工待辦已收起':'不用依序・員工一直看得到'}
@@ -4346,16 +4415,19 @@ function wpChip(g,compact){
   const extra=[g.stepTxt?`〔${g.stepTxt}〕`:'',g.n>1?`合併 ${g.n} 張`:'',g.multi?'多日':''].filter(Boolean).join(' ');
   const until=g.until?`<span style="color:${g.overdue?'#fff;background:#C62828;padding:0 4px;border-radius:4px':'#C62828'};font-weight:600"> ⏰${g.until.t}${g.until.must?'前必須完成':''}${g.overdue?' 已超過':''}</span>`:'';
   const last=g.last?`<span style="color:#888;font-size:11px"> ・${wpTime(g.last)} 回報</span>`:'';
-  return`<span style="display:inline-block;background:${st.bg};color:${st.c};border:${g.current?2:1}px solid ${st.b};border-radius:8px;padding:${compact?'2px 8px':'4px 10px'};font-size:${compact?12:13}px;line-height:1.5">
+  const mvBtn=mv?`<span style="display:inline-flex;flex-direction:column;vertical-align:middle;margin-right:4px">
+      <button class="btn btn-sm" title="往前" style="padding:0 5px;font-size:10px;line-height:13px" ${mv.first?'disabled':''} onclick="wpMove('${dueEsc(mv.w)}','${g.list[0].id}',-1)">▲</button>
+      <button class="btn btn-sm" title="往後" style="padding:0 5px;font-size:10px;line-height:13px" ${mv.last?'disabled':''} onclick="wpMove('${dueEsc(mv.w)}','${g.list[0].id}',1)">▼</button></span>`:'';
+  return(mv?'<span style="display:inline-flex;align-items:center">'+mvBtn:'')+`<span style="display:inline-block;background:${st.bg};color:${st.c};border:${g.current?2:1}px solid ${st.b};border-radius:8px;padding:${compact?'2px 8px':'4px 10px'};font-size:${compact?12:13}px;line-height:1.5">
     ${g.seq<99?`<b>${'①②③④⑤⑥⑦⑧⑨⑩'[g.seq-1]||g.seq+'.'}</b> `:''}<b>${dueEsc(g.name)}</b>${g.spec&&!compact?` <span style="font-size:11px">${dueEsc(g.spec)}</span>`:''} ${extra?`<span style="font-size:11px">${extra}</span> `:''}<b>${qty}</b>
-    <span style="font-size:11px">${st.tag}</span>${until}${compact?'':last}</span>`;
+    <span style="font-size:11px">${st.tag}</span>${until}${compact?'':last}</span>`+(mv?'</span>':'');
 }
 function wpHtml(rows,date,compact){
   const nDisp=rows.reduce((a,r)=>a+r.n,0),nIn=rows.filter(r=>r.inTime).length;
   const isToday=date===twToday();
   const head=`${isToday?'今天':dispWdLabel(date)}　${nIn} 人打卡　${nDisp} 張派工`;
   if(!rows.length)return`<div style="color:#aaa;padding:8px 0">${head}　這天沒有派工也沒有打卡</div>`;
-  return`<div style="font-size:11px;color:#999;margin-bottom:4px">${head}　<span style="color:#2E7D32">綠＝完成</span>　<span style="color:#1565C0">藍框＝現在做這張</span>　灰＝還沒輪到　<span style="color:#F9A825">黃底＝大家一起做</span>　<span style="color:#6A1B9A">紫＝不用依序</span>${compact?'':'　・點員工名字，下面明細只看他'}</div>`+
+  return`<div style="font-size:11px;color:#999;margin-bottom:4px">${head}　<span style="color:#2E7D32">綠＝完成</span>　<span style="color:#1565C0">藍框＝現在做這張</span>　灰＝還沒輪到　<span style="color:#F9A825">黃底＝大家一起做</span>　<span style="color:#6A1B9A">紫＝不用依序</span>${compact?'':'　・點員工名字，下面明細只看他　・▲▼ 調整還沒做完的順序（員工手機跟著變）'}</div>`+
   rows.map(r=>{
     const shown=compact?r.groups.filter(g=>g.current||(!g.done&&(g.overdue||(g.free&&!g.rep)))):r.groups;
     const rest=compact?r.groups.length-shown.length:0;
@@ -4365,13 +4437,44 @@ function wpHtml(rows,date,compact){
         <div style="font-size:11px;color:#888">${[r.groups.length?`${r.doneN}/${r.groups.length} 項完成`:'',!compact&&r.inTime?`${r.inTime} 上班${r.outTime?'・'+r.outTime+' 下班':''}`:'',r.last?`最後回報 ${wpTime(r.last)}`:''].filter(Boolean).join('<br>')}</div>
       </div>
       <div style="flex:1;display:flex;flex-wrap:wrap;gap:5px;align-items:center">
-        ${shown.map(g=>wpChip(g,compact)).join('')}
+        ${(()=>{const canMv=!compact&&date>=twToday(),mvs=r.groups.filter(g=>!g.done&&!g.free);
+          return shown.map(g=>{const i=canMv&&mvs.length>=2?mvs.indexOf(g):-1;return wpChip(g,compact,i>=0?{w:r.w,first:i===0,last:i===mvs.length-1}:null);}).join('');})()}
+        ${compact||date<twToday()?'':`<button class="btn btn-sm" style="font-size:12px;padding:1px 8px" onclick="wpAdd('${dueEsc(r.w)}')">＋ 加派</button>`}
         ${compact&&!shown.length&&r.groups.length?`<span style="color:#2E7D32;font-size:12px;font-weight:600">✓ 全部完成</span>`:''}
         ${rest>0&&shown.length?`<span style="font-size:11px;color:#888">另 ${rest} 項（${r.doneN} 完成）</span>`:''}
         ${r.flags.map(f=>`<span style="font-size:12px;color:${f.red?'#C62828':'#6A1B9A'};font-weight:600">${f.red?'⚠ ':'📋 '}${dueEsc(f.t)}</span>`).join('')}
       </div></div>`;}).join('');
 }
 function wpOpen(k){try{return localStorage.getItem('wp-'+k)!=='0';}catch(e){return true;}}
+// 員工進度：調整還沒做完的工單順序（寫 wOrder 給這個人所有還沒做完的工單，員工手機照這個順序）
+window.wpMove=async function(w,did,dir){
+  const date=document.getElementById('daily-date')?.value||twToday();
+  const r=buildWorkerProgress(date).find(x=>x.w===w);if(!r)return;
+  const mvs=r.groups.filter(g=>!g.done&&!g.free);
+  const i=mvs.findIndex(g=>g.list.some(d=>String(d.id)===String(did))),j=i+dir;
+  if(i<0||j<0||j>=mvs.length)return;
+  const busy=[mvs[i],mvs[j]].find(g=>g.current&&g.rep>0);
+  if(busy&&!confirm(`${w} 已經在做「${busy.name}」並回報了一部分，員工手機會停在這張直到做完，順序要等這張做完才看得出來。\n還是要調整嗎？`))return;
+  [mvs[i],mvs[j]]=[mvs[j],mvs[i]];
+  try{
+    const b=db.batch();
+    mvs.forEach((g,k)=>g.list.forEach(d=>{d.wOrder=k+1;b.update(db.collection('dispatches').doc(String(d.id)),{wOrder:k+1});}));
+    await b.commit();
+  }catch(e){console.warn(e);toast('更新失敗，請重試');return;}
+  renderWorkerProgress();toast(`已調整 ${w} 的順序，員工手機會照新順序顯示`);
+};
+// 員工進度：幫這個人加派 → 到派工頁、先勾好這個人（日期跟每日記錄一樣，過去的日期改成今天）
+window.wpAdd=function(w){
+  const dd=document.getElementById('daily-date')?.value||'',today=twToday();
+  sw('dispatch');
+  setTimeout(()=>{
+    document.querySelectorAll('#d-worker-checks input').forEach(c=>c.checked=c.value===w);
+    const ed=document.getElementById('d-effective-date');if(ed)ed.value=dd>today?dd:today;
+    dPreviewVis();dQtyHint();prodDispatchEst();
+    document.getElementById('d-order-list')?.scrollIntoView({behavior:'smooth',block:'start'});
+    toast(`已選好 ${w}，請勾選要加派的訂單`);
+  },50);
+};
 window.wpToggle=function(k){try{localStorage.setItem('wp-'+k,wpOpen(k)?'0':'1');}catch(e){}renderWorkerProgress();};
 window.wpPick=function(w){
   if(!document.getElementById('pg-daily').classList.contains('active')){sw('daily');const de=document.getElementById('daily-date');if(de)de.value=twToday();}
@@ -4418,6 +4521,57 @@ function renderNoReportAlert(){
         <button class="btn btn-sm" onclick="noReportOk('${d.id}')">確認沒問題</button></span></div>`;}).join('')}
   </div>`;
 }
+// ══ 員工按「沒有料了」（2026/12）══════════════════════════════════════
+// 大家一起做的單，系統記錄還沒做完、員工說沒料了 → 多半是有人沒回報（例如昨天的人）。
+// 列出：誰按的、這張單還差多少、還沒回報的人（可直接「調整」幫他補登）、強制完成、知道了。員工端不會因此解鎖。
+const _nmOrdSub=new Map();
+function nmRep(d){return(d.doneQty||0)+(d.defectQty||0)+(d.shortageQty||0);}
+function renderNoMatAlert(){
+  const el=document.getElementById('nomat-alert');if(!el)return;
+  const open=window.DB.dispatches.filter(d=>d.noMaterialOpen);
+  // 這些訂單的全部派工（含好幾天前沒回報的人）另外監聽
+  if(RS.mode==='scoped')for(const id of new Set(open.map(d=>d.orderId)))if(id&&!_nmOrdSub.has(id))
+    _nmOrdSub.set(id,rsListen('dispatches','d:nmord:'+id,db.collection('dispatches').where('orderId','==',id)));
+  const gm=new Map();
+  for(const d of open){const k=d.orderId+'|'+dStep(d);if(!gm.has(k))gm.set(k,[]);gm.get(k).push(d);}
+  const rows=[];
+  for(const list of gm.values()){
+    const d0=list[0],k=dStep(d0),o=window.DB.orders.find(x=>x.id===d0.orderId);
+    const all=window.DB.dispatches.filter(x=>x.orderId===d0.orderId&&dStep(x)===k);
+    const used=all.reduce((a,x)=>a+nmRep(x),0),total=o?(o.qty||0):0,left=Math.max(0,total-used);
+    if(!o||o.forceDone||o.closed||(total>0&&left<=total*0.05)){ // 已解決（補登、強制完成）→ 自動收起
+      for(const x of list)db.collection('dispatches').doc(String(x.id)).update({noMaterialOpen:firebase.firestore.FieldValue.delete(),noMaterialDoneAt:new Date().toISOString(),noMaterialDoneBy:'自動（已做完）'}).catch(()=>{});
+      continue;}
+    const missing=all.filter(x=>!nmRep(x)&&!x.groupReportedAt&&!x.noReportOk&&!list.includes(x));
+    rows.push({d0,list,o,used,total,left,missing,step:k});
+  }
+  if(!rows.length){el.innerHTML='';return;}
+  el.innerHTML=`<div style="background:#FFEBEE;border:2px solid #E53935;border-radius:8px;padding:8px 12px;margin-top:8px;font-size:13px">
+    <div style="font-weight:700;color:#C62828;margin-bottom:2px">📦 員工回報「沒有料了」（${rows.length}）</div>
+    <div style="font-size:12px;color:#888;margin-bottom:4px">系統記錄這張單還沒做完，所以員工的下一張工單還沒出現。多半是有人沒回報：幫他補登數量（調整），或確認沒料了就強制完成。</div>
+    ${rows.map(r=>{const o=r.o,d0=r.d0;
+      const who=r.list.map(x=>`${dueEsc(x.worker)}（${wpTime(x.noMaterialAt)}）`).join('、');
+      const done=[...new Map(window.DB.dispatches.filter(x=>x.orderId===d0.orderId&&dStep(x)===r.step&&nmRep(x)>0).map(x=>[x.worker,0])).keys()]
+        .map(w=>`${dueEsc(w)} ${window.DB.dispatches.filter(x=>x.orderId===d0.orderId&&dStep(x)===r.step&&x.worker===w).reduce((a,x)=>a+nmRep(x),0)}`).join('、');
+      return`<div style="padding:6px 0;border-top:1px dashed #EF9A9A">
+        <div><b>${dueEsc(o.name||'')}</b> ${dueEsc(o.spec||'')} <span style="color:#888">${dueEsc(o.orderno||'')}</span>${r.step?` 〔第${r.step}道${d0.stepName?' '+dueEsc(d0.stepName):''}〕`:''}
+          ：<b>${who}</b> 說沒有料了</div>
+        <div style="color:#555">訂單 ${r.total}，已回報 ${r.used}（${done||'—'}），<b style="color:#C62828">還差 ${r.left}</b></div>
+        <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:4px">
+          ${r.missing.length?`<span style="color:#C62828;font-weight:600">還沒回報：</span>`+r.missing.map(x=>`<span style="background:#fff;border:1px solid #EF9A9A;border-radius:6px;padding:1px 6px">${dueEsc(x.worker)} ${dispWorkDate(x).slice(5).replace('-','/')} <button class="btn btn-sm" style="padding:0 6px;font-size:11px" onclick="openAdjust('${x.id}')">幫他補登</button></span>`).join('')
+            :`<span style="color:#888">沒有找到沒回報的人（可能是料真的不夠，或有人少報）</span>`}
+          <span style="margin-left:auto;display:flex;gap:6px">
+            <button class="btn btn-sm btn-danger" onclick="forceCompleteOrder('${o.id}')">強制完成</button>
+            <button class="btn btn-sm" onclick="noMatOk('${r.list.map(x=>x.id).join(',')}')">知道了</button></span></div></div>`;}).join('')}
+  </div>`;
+}
+window.noMatOk=async function(ids){
+  for(const id of String(ids).split(',')){
+    try{await db.collection('dispatches').doc(id).update({noMaterialOpen:firebase.firestore.FieldValue.delete(),noMaterialDoneAt:new Date().toISOString(),noMaterialDoneBy:confirmerName()});}catch(e){toast('更新失敗，請重試');return;}
+    const d=window.DB.dispatches.find(x=>String(x.id)===id);if(d)delete d.noMaterialOpen;
+  }
+  renderNoMatAlert();toast('已收起（員工的工單仍要等這張單做完才會解鎖）');
+};
 window.noReportOk=async function(id){
   try{await db.collection('dispatches').doc(String(id)).update({noReportOk:true});const d=window.DB.dispatches.find(x=>String(x.id)===String(id));if(d)d.noReportOk=true;renderNoReportAlert();toast('已確認，不再提醒');}
   catch(e){toast('更新失敗，請重試');}
@@ -4502,7 +4656,8 @@ function renderDispatchLog(){
 let _prepData=null;
 function dispIdKey(id){const m=/^[A-Z]+-([0-9A-Z]{8})([0-9A-Z]{1,2})$/.exec(String(id||''));return m?m[1]+String(parseInt(m[2],36)).padStart(4,'0'):'~'+String(id||'');}
 // 和員工手機的排列一致：號碼 → 派工時間 → 派工編號（同一次派好幾個品名時間相同，用編號分先後）
-function prepSortKey(d){const n=d.sequence||d.priority||99;return String(n).padStart(3,'0')+'|'+(d.createdAt||'')+'|'+dispIdKey(d.id);}
+// 員工進度調整過的順序（wOrder）最優先，跟員工手機一致
+function prepSortKey(d){const n=d.sequence||d.priority||99;return(d.wOrder>0?'A'+String(d.wOrder).padStart(3,'0'):'B')+'|'+String(n).padStart(3,'0')+'|'+(d.createdAt||'')+'|'+dispIdKey(d.id);}
 function buildPrepList(date,worker,kw){
   const allDay=window.DB.dispatches.filter(d=>dispWorkDate(d)===date);
   let ds=allDay;
@@ -4526,7 +4681,7 @@ function buildPrepList(date,worker,kw){
       const perW={};let team=false,grp=false;
       full.forEach(d=>{
         if(d.groupQty>0){grp=true;return;}
-        if(d.assignQty>0&&d.assignQty<o.qty)perW[d.worker]=Math.max(perW[d.worker]||0,d.assignQty);
+        if(dShareQ(d,o))perW[d.worker]=Math.max(perW[d.worker]||0,d.assignQty);
         else team=true;
       });
       const sumW=Object.values(perW).reduce((a,x)=>a+x,0);
@@ -4539,7 +4694,7 @@ function buildPrepList(date,worker,kw){
     const sk=list.map(prepSortKey).sort()[0];
     if(g.sk===null||sk<g.sk)g.sk=sk;
     const workers=list.slice().sort((a,b)=>(a.sequence||99)-(b.sequence||99)||(a.worker||'').localeCompare(b.worker||''))
-      .map(d=>d.worker+(d.groupQty>0?` ${d.groupQty}（合併）`:(o&&d.assignQty>0&&d.assignQty<o.qty?` ${d.assignQty}`:''))+(d.sequence?`（第 ${d.sequence} 張）`:''));
+      .map(d=>d.worker+(d.groupQty>0?` ${d.groupQty}（合併）`:(o&&dShareQ(d,o)?` ${d.assignQty}`:''))+(d.sequence?`（第 ${d.sequence} 張）`:''));
     g.orders.push({oid,no:(o&&o.orderno)||f.orderNo||oid,date:o?o.date:'',need,workers:[...new Set(workers)],sk});
   });
   // 合併派工有填每人數量（groupQty，是整組的總數）：整組準備量最多＝每個人的 groupQty 加總
@@ -4758,7 +4913,7 @@ function dispCustomQty(d){
     return{q:d.groupQty,merged:true,n};
   }
   const o=window.DB.orders.find(x=>x.id===d.orderId);
-  if(o&&d.assignQty>0&&d.assignQty<o.qty)return{q:d.assignQty,merged:false};
+  if(o&&dShareQ(d,o))return{q:d.assignQty,merged:false};
   return null;
 }
 function dispQtyBadge(d){
@@ -4885,7 +5040,7 @@ window.submitNextProcess=async function(orderId){
       await db.collection('dispatches').doc(String(d.id)).update(p);
     }
     const added=workers.map(worker=>({id:genId('D'),orderId,orderName:o.name,orderSpec:o.spec||'',orderNo:o.orderno||'',
-      itemPrice:price,step:n,stepCount:n,stepName:name,...(nameVi?{stepNameVi:nameVi}:{}),worker,assignQty,batchId,doneQty:0,defectQty:0,shortageQty:0,
+      itemPrice:price,step:n,stepCount:n,stepName:name,...(nameVi?{stepNameVi:nameVi}:{}),worker,assignQty,...(qRaw?{qtyMode:'each'}:{}),batchId,doneQty:0,defectQty:0,shortageQty:0,
       note,status:'待完成',createdAt:now,effectiveDate:eff}));
     for(const d of added)await saveDispatch(d);
     const tot=orderTotalsPatch(o,[...ds,...added]);
@@ -4925,7 +5080,7 @@ window.confirmAddWorkers=async function(orderId){
       orderNo:o.orderno||'',itemPrice:sx?sx.price:o.price,worker,
       ...(sx?{step:k,stepCount:steps.length,stepName:sx.name||'',...(sx.nameVi?{stepNameVi:sx.nameVi}:{})}:{}),
       ...((lookupProductBySpec(o.name,o.spec)||{}).freeOrder?{freeOrder:true}:{}),
-      assignQty,batchId,
+      assignQty,...(qRaw?{qtyMode:'each'}:{}),batchId,
       doneQty:0,defectQty:0,shortageQty:0,
       note:'',status:'待完成',createdAt:now,
       effectiveDate:eff // 明確寫入台灣日期（之後在「調整」改日期、順序都以它為準）
@@ -5001,7 +5156,7 @@ window.openAdjust=function(id){
       ${d.isMerged?`<span style="font-size:11px;color:#888">（生效日期、工單順序、多日設定、幾點開始、做到幾點、必須做完、提前看到、排列順序、派工備註會套用到同一張合併卡片的其他訂單）</span>`:''}
     </div>
     ${(()=>{const gm=d.groupQty>0||(d.isMerged&&d.batchId&&d.groupName);
-      const cur=d.groupQty>0?d.groupQty:(!gm&&o&&d.assignQty>0&&d.assignQty<o.qty?d.assignQty:'');
+      const cur=d.groupQty>0?d.groupQty:(!gm&&o&&dShareQ(d,o)?d.assignQty:'');
       const mine=gm?adjShareMates(d).reduce((a,x)=>a+(x.doneQty||0)+(x.defectQty||0)+(x.shortageQty||0),0):(d.doneQty||0)+(d.defectQty||0)+(d.shortageQty||0);
       return`<div style="background:#E8F5E9;border-radius:8px;padding:8px 10px;margin-bottom:10px">
       <label style="margin-top:0">派工數量 <span style="color:#558B2F;font-weight:400">（每人各自${gm?'；這個人在這張合併卡片的總量':''}；留空＝不限，可做到訂單剩餘量）</span></label>
@@ -5092,7 +5247,9 @@ window.submitAdjust=async function(id){
         }
       }else if(o){
         const na=q?Math.min(q,o.qty):o.qty;
-        if((d.assignQty||0)!==na){
+        if(!q&&d.qtyMode==='left'){/* 沒填每人數量 → 維持「大家一起做」 */}
+        else if(q&&d.qtyMode!=='each'||(d.assignQty||0)!==na){
+          if(q)d.qtyMode='each';else delete d.qtyMode;
           if(q&&q<myTotal&&!confirm(`已回報 ${myTotal}，派工數量改成 ${q} 會比已回報少，員工將不能再回報。確定？`))return;
           d.assignQty=na;
         }

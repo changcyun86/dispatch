@@ -1650,7 +1650,8 @@ function grpQtyLeft(d){
 // 每人各自的派工量（合併卡片 groupQty，或單張訂單指定的派工數量小於訂單數量）→ 顯示成「你的派工量」，避免誤以為是大家共用的總數
 function myShareQty(list){
   const g=list.find(d=>d.groupQty>0);if(g)return g.groupQty;
-  if(list.length===1){const d=list[0],o=orders.find(x=>x.id===d.orderId);if(o&&d.assignQty&&d.assignQty<o.qty)return d.assignQty;}
+  // qtyMode='left'：派工時沒填每人數量，assignQty 只是當時訂單剩餘量 → 大家一起做，不是每人要做的數量
+  if(list.length===1){const d=list[0],o=orders.find(x=>x.id===d.orderId);if(d.qtyMode!=='left'&&o&&d.assignQty&&d.assignQty<o.qty)return d.assignQty;}
   return 0;
 }
 // 數量說明（2026/12）：員工常搞不清楚數字的意思 → 卡片上用一個大框寫清楚「你要做多少」
@@ -1767,7 +1768,7 @@ function renderWorkerMain(){
       if(!per.has(pk))per.set(pk,{done:0,def:0,sho:0,rep:false,share:0,assign:0,custom:true});
       const p=per.get(pk);
       if(x.groupQty>0)p.share=x.groupQty;
-      else{const ox=orders.find(y=>y.id===x.orderId);p.assign+=x.assignQty||0;if(!(ox&&x.assignQty&&x.assignQty<ox.qty))p.custom=false;}
+      else{const ox=orders.find(y=>y.id===x.orderId);p.assign+=x.assignQty||0;if(x.qtyMode==='left'||!(ox&&x.assignQty&&x.assignQty<ox.qty))p.custom=false;}
       p.done+=x.doneQty||0;p.def+=x.defectQty||0;p.sho+=x.shortageQty||0;
       if(rep>0||x.groupReportedAt)p.rep=true;
     }
@@ -1902,10 +1903,11 @@ function renderWorkerMain(){
     const info=g=>{
       const first=g.slice().sort((a,b)=>dispOrderKey(a).localeCompare(dispOrderKey(b)))[0];
       const pr=g.map(d=>d.priority).filter(x=>x>0);
-      return{p:pr.length?Math.min(...pr):0,t:dispOrderKey(first)};
+      const wo=g.map(d=>d.wOrder).filter(x=>x>0); // 管理員在「員工進度」調整過的順序，最優先
+      return{p:pr.length?Math.min(...pr):0,w:wo.length?Math.min(...wo):0,t:dispOrderKey(first)};
     };
     const arr=groups.map(g=>({g,...info(g)}));
-    arr.sort((a,b)=>(a.p?0:1)-(b.p?0:1)||a.t.localeCompare(b.t)||(a.p-b.p));
+    arr.sort((a,b)=>(a.w?0:1)-(b.w?0:1)||(a.w-b.w)||(a.p?0:1)-(b.p?0:1)||a.t.localeCompare(b.t)||(a.p-b.p));
     let rank=0;
     arr.forEach(x=>{if(x.p){rank++;x.g._rank=rank;}else x.g._rank=0;});
     return arr.map(x=>x.g);
@@ -2196,8 +2198,24 @@ function incompleteCardHtml(g){
       </div>
       <button class="btn btn-primary" style="width:100%;margin-top:10px;padding:12px;font-size:14px" onclick="submitAddRpt('${d.id}')">補回報 / Báo cáo thêm</button>`
     :`<button class="btn btn-primary" style="width:100%;padding:12px;font-size:14px" onclick="switchTab('history')">到加工記錄補回報 / Vào lịch sử để báo thêm</button>`}
+    ${share?'':(g.some(x=>x.noMaterialOpen)
+      ?`<div style="margin-top:10px;background:#ECEFF1;border-radius:8px;padding:8px 10px;font-size:13px;color:#37474F;font-weight:600">📦 已通知管理員沒有料了，請等候處理<br>Đã báo quản lý hết nguyên liệu, vui lòng chờ</div>`
+      :`<button class="btn" style="width:100%;margin-top:10px;padding:10px;font-size:14px;border-color:#78909C;color:#37474F" onclick="noMaterial('${g.map(x=>x.id).join(',')}')">📦 沒有料了 / Hết nguyên liệu</button>`)}
   </div>`;
 }
+// 大家一起做的單：系統記錄還沒做完、但現場已經沒料 → 通知管理員（不會解鎖）
+window.noMaterial=async function(ids){
+  if(!confirm('確定這張已經沒有料可以做了？\n會通知管理員處理。\nXác nhận đã hết nguyên liệu? Sẽ báo cho quản lý.'))return;
+  setSS('syncing');
+  try{
+    const at=new Date().toISOString();
+    for(const id of String(ids).split(',')){
+      await db.collection('dispatches').doc(id).update({noMaterialOpen:true,noMaterialAt:at});
+      const d=dispatches.find(x=>String(x.id)===id);if(d){d.noMaterialOpen=true;d.noMaterialAt=at;}
+    }
+    setSS('ok');toast('已通知管理員 / Đã báo quản lý');renderWorkerMain();
+  }catch(e){setSS('err');toast('通知失敗，請重試 / Thất bại, thử lại');}
+};
 // 補回報：在原本回報的數量上再加
 window.submitAddRpt=async function(id){
   if(_submitting.has(id))return;
