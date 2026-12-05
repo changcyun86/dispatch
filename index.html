@@ -4382,7 +4382,8 @@ function buildWorkerProgress(date){
       const allRep=orders.reduce((a,o)=>a+window.DB.dispatches.filter(x=>x.orderId===o.id&&dStep(x)===step).reduce((t,x)=>t+repOf(x),0),0);
       const left=Math.max(0,totalQty-allRep);
       const forced=orders.length&&orders.every(o=>o.forceDone||o.closed);
-      const done=forced||(team?(totalQty>0&&left<=0):(target>0&&rep>=target));
+      // 跟員工手機一致：整張單（這道工序）已做完 → 完成；大家一起做 → 剩 5% 以內就算完成；有每人數量 → 自己做到數量
+      const done=forced||(totalQty>0&&left<=0)||(team?(totalQty>0&&left<=totalQty*0.05):(target>0&&rep>=target));
       const seq=Math.min(...list.map(d=>d.sequence||d.priority||99));
       const sk=list.map(prepSortKey).sort()[0];
       const untils=list.filter(d=>d.untilTime).map(d=>({t:d.untilTime,must:!!d.untilMust})).sort((a,b)=>a.t.localeCompare(b.t));
@@ -4406,7 +4407,7 @@ function buildWorkerProgress(date){
   });
 }
 function wpChip(g,compact,mv){
-  const qty=g.team?(g.mates.length>1?`${g.mates.length} 人一起・全部還有 ${g.left}（本人回報 ${g.rep}）`:`${g.rep}/${g.rep+g.left}`):`${g.rep}/${g.target}`;
+  const qty=g.team?(g.mates.length>1?`${g.mates.length} 人一起・全部還有 ${g.left}（本人回報 ${g.rep}）`:`${g.rep}/${g.rep+g.left}`):(g.left<=0&&g.rep<g.target?`本人回報 ${g.rep}・整張單已做完`:`${g.rep}/${g.target}`);
   const st=g.done?{bg:'#E8F5E9',c:'#2E7D32',b:'#A5D6A7',tag:g.forced&&!(g.target&&g.rep>=g.target)?'強制完成':'完成'}
     :g.free?{bg:'#F3E5F5',c:'#6A1B9A',b:'#BA68C8',tag:g.rep?'不用依序・回報過一次，員工待辦已收起':'不用依序・員工一直看得到'}
     :g.current?{bg:'#E3F2FD',c:'#0D47A1',b:'#1565C0',tag:g.rep?'做到這張':'現在做這張（還沒回報）'}
@@ -4420,7 +4421,7 @@ function wpChip(g,compact,mv){
       <button class="btn btn-sm" title="往後" style="padding:0 5px;font-size:10px;line-height:13px" ${mv.last?'disabled':''} onclick="wpMove('${dueEsc(mv.w)}','${g.list[0].id}',1)">▼</button></span>`:'';
   return(mv?'<span style="display:inline-flex;align-items:center">'+mvBtn:'')+`<span style="display:inline-block;background:${st.bg};color:${st.c};border:${g.current?2:1}px solid ${st.b};border-radius:8px;padding:${compact?'2px 8px':'4px 10px'};font-size:${compact?12:13}px;line-height:1.5">
     ${g.seq<99?`<b>${'①②③④⑤⑥⑦⑧⑨⑩'[g.seq-1]||g.seq+'.'}</b> `:''}<b>${dueEsc(g.name)}</b>${g.spec&&!compact?` <span style="font-size:11px">${dueEsc(g.spec)}</span>`:''} ${extra?`<span style="font-size:11px">${extra}</span> `:''}<b>${qty}</b>
-    <span style="font-size:11px">${st.tag}</span>${until}${compact?'':last}</span>`+(mv?'</span>':'');
+    <span style="font-size:11px">${st.tag}</span>${until}${compact?'':last}${!compact&&g.rep===0&&!g.list.some(d=>d.groupReportedAt)?`<button class="btn btn-sm" title="刪除這張派工（還沒回報）" style="margin-left:6px;padding:0 6px;font-size:11px;line-height:16px;color:#C62828;border-color:#EF9A9A" onclick="wpDel('${g.list.map(d=>d.id).join(',')}')">✕ 刪除</button>`:''}</span>`+(mv?'</span>':'');
 }
 function wpHtml(rows,date,compact){
   const nDisp=rows.reduce((a,r)=>a+r.n,0),nIn=rows.filter(r=>r.inTime).length;
@@ -4474,6 +4475,18 @@ window.wpAdd=function(w){
     document.getElementById('d-order-list')?.scrollIntoView({behavior:'smooth',block:'start'});
     toast(`已選好 ${w}，請勾選要加派的訂單`);
   },50);
+};
+// 員工進度：刪除還沒回報的派工（同品名合併的一起刪；有回報的不能在這裡刪，請到派工頁）
+window.wpDel=async function(ids){
+  const L=String(ids).split(',').map(id=>window.DB.dispatches.find(d=>String(d.id)===id)).filter(Boolean);
+  if(!L.length)return;
+  if(L.some(d=>(d.doneQty||0)+(d.defectQty||0)+(d.shortageQty||0)>0||d.groupReportedAt))return alert('這張已經有回報數量，不能在這裡刪除。請到派工頁處理。');
+  if(!rsGuard([...new Set(L.map(d=>d.orderId))],false,()=>wpDel(ids)))return;
+  const d0=L[0];
+  if(!confirm(`確定刪除 ${d0.worker} 的派工？\n${d0.orderName||''} ${d0.orderSpec||''}（${dispWorkDate(d0)}）${L.length>1?`，合併的 ${L.length} 張訂單一起刪`:''}\n\n員工手機上的這張卡片會消失；一次一張時，下一張會遞補上來。`))return;
+  try{for(const d of L)await db.collection('dispatches').doc(String(d.id)).delete();}
+  catch(e){console.warn(e);toast('刪除失敗，請重試');return;}
+  toast(`已刪除 ${d0.worker} 的派工`);
 };
 window.wpToggle=function(k){try{localStorage.setItem('wp-'+k,wpOpen(k)?'0':'1');}catch(e){}renderWorkerProgress();};
 window.wpPick=function(w){
