@@ -1806,6 +1806,9 @@ function dueCalc(o,doc){
   let avail=o?(o.done||0)+(o.defect||0)+(o.shortage||0):0;   // 派工角度：已回報量
   let availDone=o?(o.done||0):0;                                   // 出貨角度：完工（好的成品）
   let availShip=o?dueShippedQty(o.id):0;                           // 出貨紀錄
+  // 短交結案（2026/12）：整張單都回報了（完工＋不良＋來料不足 ≥ 訂單數量），好的成品也全部出貨了
+  // → 剩下的缺口（不良、來料不足）不會再出貨，交期批次算已出貨。之後若補做，完工數增加、出貨量不足，又會變回「可出貨」
+  const shortClosed=!!o&&qty>0&&((o.done||0)+(o.defect||0)+(o.shortage||0)>=qty||o.forceDone)&&availShip>=(o.done||0)&&availShip>0;
   const today=twToday();
   return ents.map(e=>{
     const need=e.qty>0?e.qty:Math.max(0,qty-fixed);
@@ -1814,9 +1817,10 @@ function dueCalc(o,doc){
     // 出貨量依交期先後分配給每一批，「舊版手動完成」的批次也照樣分配：
     // 否則同一批既勾了手動完成、又按了出貨，出貨量會被算到下一批，下一批就被誤判成已出貨（2026/11 修正）
     const shipCov=Math.min(availShip,need);availShip-=shipCov;
-    const shipped=!e.delivered&&need>0&&shipCov>=need;
+    const shipped=!e.delivered&&need>0&&(shipCov>=need||shortClosed);
     const finished=!!e.delivered||need<=0||shipped;
-    return{...e,need,cov,gap:finished?0:need-cov,doneCov,shipCov,shipped,finished,days:dueDaysBetween(today,e.date)};
+    const short=shortClosed&&!e.delivered&&need>shipCov?need-shipCov:0; // 短交的數量
+    return{...e,need,cov,gap:finished?0:need-cov,doneCov,shipCov,shipped,finished,short,days:dueDaysBetween(today,e.date)};
   });
 }
 // 這張訂單的出貨總量（與出貨管理相同算法）
@@ -1826,7 +1830,7 @@ function dueShippedQty(orderId){
 }
 // 出貨角度的狀態
 function dueShipState(e){
-  if(e.finished)return{k:'done',t:e.delivered?'✓ 已完成':'✓ 已出貨',c:'#9E9E9E',bg:'#F5F5F5'};
+  if(e.finished)return{k:'done',t:e.delivered?'✓ 已完成':e.short?`✓ 已出貨（短交 ${e.short}）`:'✓ 已出貨',c:'#9E9E9E',bg:'#F5F5F5'};
   const remain=e.need-e.shipCov,made=Math.max(0,e.doneCov-e.shipCov);
   if(made>=remain)return{k:'ready',t:'可出貨',c:'#2E7D32',bg:'#E8F5E9',made:remain,remain};
   if(made>0)return{k:'part',t:`部分做好（可出 ${made}）`,c:'#1565C0',bg:'#E3F2FD',made,remain};
@@ -2657,6 +2661,9 @@ window._afterLogin=function(){
     try{sw('shipping');setShipMode('cal');document.title='出貨月曆 - 派工系統';}catch(e){console.warn(e);}
   }
 };
+// 月曆排序：依品名（英文字母不分大小寫、數字照大小，K1650 在 K1651 前、RD2028 在 RD10050 前）
+const _calColl=new Intl.Collator('zh-Hant',{numeric:true,sensitivity:'base'});
+function calNameCmp(a,b){return _calColl.compare(String(a||''),String(b||''));}
 function renderShipCal(box){
   calLoadRecent();
   if(!_calMonth)_calMonth=twToday().slice(0,7);
@@ -2687,7 +2694,7 @@ function renderShipCal(box){
   for(let i=0;i<startOff;i++)cells.push('<div class="cal-cell cal-empty"></div>');
   for(let d=1;d<=days;d++){
     const ds=`${mon}-${String(d).padStart(2,'0')}`;
-    const list=(byDate.get(ds)||[]).sort((a,b)=>(a.e.finished-b.e.finished)||(a.e.to||'').localeCompare(b.e.to||''));
+    const list=(byDate.get(ds)||[]).sort((a,b)=>(a.e.finished-b.e.finished)||calNameCmp(a.o.name,b.o.name)||(a.e.to||'').localeCompare(b.e.to||'','zh-Hant'));
     const chips=list.map(({o,e,st})=>{
       const lbl=`${e.to||''}${o.name}-${e.need!=null?e.need:'?'}`; // 月曆不顯示規格（滑鼠移上去的提示裡有）
       const click=o._ship?`calShowShipLog('${o._ship}')`:o._snap?`openShipHistOnly('${o.id}','${dueEsc((o.orderno||o.name||'').replace(/'/g,''))}')`:`openShipBatch('${o.id}','${e.id}')`;
