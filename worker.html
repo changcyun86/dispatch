@@ -376,6 +376,9 @@ let announcements=[];
 db.collection('system').doc('announcements').onSnapshot(s=>{announcements=s.exists?s.data().list||[]:[];renderAnnouncements();},()=>{});
 // 一次只看一張工單（管理端設定；沒有設定＝開啟）
 window._oneByOne=true;
+// 臨時人員名單（下班打卡時，有沒回報的工單要先回報或填原因）
+window._tempNames=new Set();
+db.collection('system').doc('employeeInfo').onSnapshot(s=>{const b=(s.exists&&s.data().byName)||{};window._tempNames=new Set(Object.keys(b).filter(k=>b[k]&&b[k].temp));},()=>{});
 db.collection('system').doc('workerFlow').onSnapshot(s=>{const v=!(s.exists&&s.data().oneByOne===false);if(v!==window._oneByOne){window._oneByOne=v;try{if(currentWorker)renderWorkerMain();}catch(e){}}},()=>{});
 function annEsc(t){return String(t||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
 function myAnnouncements(){
@@ -1133,11 +1136,45 @@ window.cancelLeave=async function(date){
 }
 // 打卡處理中：連按只算一次（沒有確認視窗後，避免手指連點打兩次）
 let _ciBusy=false,_repunchArm=null,_repunchClr=null;
-window.doCheckin=async function(type){
+window.doCheckin=async function(type,opt){
   if(_ciBusy)return;_ciBusy=true;
-  try{return await _doCheckin(type);}finally{_ciBusy=false;}
+  try{return await _doCheckin(type,opt||{});}finally{_ciBusy=false;}
 };
-async function _doCheckin(type){
+// 臨時人員下班：今天還有沒回報的工單 → 先回報，或填原因才能打下班卡
+function outUnreported(){
+  try{renderWorkerMain();}catch(e){}
+  const pend=window._myPendingNow||[];
+  const vis=new Set((window._myVisibleNow||pend).map(d=>String(d.id)));
+  const gk=new Map();
+  pend.forEach(d=>{const k=d.isMerged?`${d.batchId}||${d.groupName||d.orderName}`:String(d.id);if(!gk.has(k))gk.set(k,[]);gk.get(k).push(d);});
+  const groups=[...gk.values()];
+  return{groups,shown:groups.filter(g=>g.some(d=>vis.has(String(d.id)))),locked:groups.filter(g=>!g.some(d=>vis.has(String(d.id)))).length};
+}
+function outReasonPanel(u){
+  const esc=t=>String(t??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+  document.getElementById('out-reason-ov')?.remove();
+  const el=document.createElement('div');el.id='out-reason-ov';
+  el.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:3500;display:flex;align-items:center;justify-content:center;padding:16px';
+  el.innerHTML=`<div style="background:#fff;border-radius:14px;max-width:440px;width:100%;max-height:90vh;overflow:auto;padding:16px">
+    <div style="font-size:17px;font-weight:700;color:#C62828">⚠ 還有 ${u.groups.length} 張工單沒有回報數量<br><span style="font-size:14px">Còn ${u.groups.length} phiếu chưa báo số lượng</span></div>
+    <div style="margin:10px 0;font-size:14px">${u.shown.map(g=>{const d=g[0];return`<div style="padding:4px 0;border-bottom:1px dashed #eee">・<b>${esc(d.groupName||d.orderName)}</b> <span style="color:#888">${esc(d.orderSpec||'')}</span></div>`;}).join('')}
+      ${u.locked?`<div style="padding:4px 0;color:#888">・另有 ${u.locked} 張還沒輪到 / Còn ${u.locked} phiếu chưa tới lượt</div>`:''}</div>
+    <button class="btn btn-primary" style="width:100%;padding:12px;font-size:15px" onclick="document.getElementById('out-reason-ov').remove();switchTab('pending')">去回報數量 / Đi báo số lượng</button>
+    <div style="margin-top:14px;font-size:14px;font-weight:600">或填寫沒有回報的原因 / Hoặc ghi lý do chưa báo cáo：</div>
+    <textarea id="out-reason-txt" style="width:100%;min-height:70px;margin-top:4px;font-size:15px" placeholder="例如：材料沒來、還沒做完 / Ví dụ: chưa có nguyên liệu, chưa làm xong"></textarea>
+    <div id="out-reason-err" style="color:#C62828;font-size:13px;min-height:16px"></div>
+    <button class="btn" style="width:100%;padding:12px;font-size:15px;background:#C62828;border-color:#C62828;color:#fff" onclick="outReasonGo()">填好原因，打下班卡 / Ghi lý do và ra ca</button>
+    <button class="btn" style="width:100%;margin-top:8px;padding:10px" onclick="document.getElementById('out-reason-ov').remove()">取消 / Hủy</button></div>`;
+  document.body.appendChild(el);
+}
+window.outReasonGo=function(){
+  const r=(document.getElementById('out-reason-txt')?.value||'').trim();
+  if(r.length<2){document.getElementById('out-reason-err').textContent='請填寫原因 / Vui lòng ghi lý do';return;}
+  const u=outUnreported();
+  document.getElementById('out-reason-ov')?.remove();
+  doCheckin('out',{reason:r,items:u.groups.map(g=>({ids:g.map(d=>String(d.id)),name:g[0].groupName||g[0].orderName||'',spec:g[0].orderSpec||''}))});
+};
+async function _doCheckin(type,opt){
   if(!currentWorker)return;
   if(!_ciReady){toast(SCOPE_WAIT_MSG);return;}
   const now=new Date();
@@ -1153,6 +1190,11 @@ async function _doCheckin(type){
     if(!ci||!ci.inTime)return toast('尚未打上班卡 / Chưa vào ca');
     // 回報自動記的下班時間（沒有 outManual）可以再按下班打卡更新成實際離開時間（不算重複打卡）
     if(ci.outTime&&ci.outManual)repunch={from:ci.outTime};
+    // 臨時人員：今天還有沒回報的工單 → 先回報或填原因（重複打卡更正時間不用）
+    if(!repunch&&!opt.reason&&window._tempNames.has(currentWorker)){
+      const u=outUnreported();
+      if(u.groups.length){outReasonPanel(u);return;}
+    }
   }
   if(repunch){
     const k=type+'|'+today;
@@ -1233,6 +1275,7 @@ async function _doCheckin(type){
     }else{
       // 只更新下班欄位（不用手機上的舊資料整筆覆蓋，避免蓋掉回報時寫入的欄位）；outManual 標記為員工親自按的
       await db.collection('checkins').doc(id).update({outTime:timeStr,outLat:lat,outLng:lng,outDist:distRound,outManual:true,
+        ...(opt.reason?{outNoReport:{reason:opt.reason,items:opt.items||[],at:now.toISOString()},noReportOpen:true}:{}),
         ...(repunch?{repunches:firebase.firestore.FieldValue.arrayUnion({type:'out',from:repunch.from,to:timeStr,at:now.toISOString(),dist:distRound,...(SHARED?{sharedDevice:true}:{})}),repunchOpen:true}:{})});
       setSS('ok');toast(repunch?`✅ 下班卡已更正 ${repunch.from} → ${timeStr}，已通知管理者 / Đã sửa ra ca ${timeStr}`:`✅ 下班打卡 ${timeStr}（距工廠 ${distRound} 公尺）/ Ra ca ${timeStr} ✓`);
       if(SHARED)sharedCountdown('下班打卡完成 / Đã ra ca',3);
