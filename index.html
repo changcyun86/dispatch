@@ -6776,9 +6776,11 @@ function tpMinutes(c){
   const cf=WC.conf(c.date);
   const st=Math.max(tpMin(c.inTime),tpMin(cf.start)),en=tpMin(c.outTime);
   let m=en-st;
-  if(cf.lunch){const ov=Math.min(en,13*60)-Math.max(st,12*60);if(ov>0)m-=ov;}
+  // 臨時工一律扣午休 12:00–13:00（不管工作日曆當天有沒有設午休）；只扣有重疊的部分
+  const ov=Math.min(en,13*60)-Math.max(st,12*60);if(ov>0)m-=ov;
   return Math.max(0,m);
 }
+function tpLunchMin(c){if(!c||!c.inTime||!c.outTime)return 0;const cf=WC.conf(c.date);const st=Math.max(tpMin(c.inTime),tpMin(cf.start)),en=tpMin(c.outTime);return Math.max(0,Math.min(en,13*60)-Math.max(st,12*60));}
 function tpWorkRows(w,date){
   return(window.DB.dispatches||[]).filter(d=>d.worker===w&&d.doneQty>0&&dispWorkDate(d)===date)
     .map(d=>({date,worker:w,name:d.orderName||'',spec:d.orderSpec||'',qty:d.doneQty||0,price:d.itemPrice||0,amount:(d.doneQty||0)*(d.itemPrice||0),
@@ -6802,7 +6804,7 @@ function tpCompute(w){
     else if(type==='day'){raw=Number(info.dayRate)||0;detail=`日薪 $${raw}`;if(!info.dayRate)warn='未設定日薪金額';}
     else{mins=tpMinutes(c);
       if(mins==null){warn=c&&c.inTime?'未打下班卡，請補登下班時間':'沒有上班打卡';detail=c&&c.inTime?`${c.inTime}～ ?`:'';}
-      else{raw=mins/60*(Number(info.hourRate)||0);detail=`${String(c.inTime).slice(0,5)}～${String(c.outTime).slice(0,5)}${c.outManual?'':'*'}　${tpHM(mins)} × $${info.hourRate||0}`;if(!info.hourRate)warn='未設定時薪金額';}}
+      else{raw=mins/60*(Number(info.hourRate)||0);detail=`${String(c.inTime).slice(0,5)}～${String(c.outTime).slice(0,5)}${c.outManual?'':'*'}　${tpHM(mins)}${tpLunchMin(c)?`（已扣午休 ${tpHM(tpLunchMin(c))}）`:''} × $${info.hourRate||0}`;if(!info.hourRate)warn='未設定時薪金額';}}
     return{date,type,amount:tpCeil(raw),raw:Math.round(raw*100)/100,detail,warn,mins,
       inTime:c?c.inTime||'':'',outTime:c?c.outTime||'':'',outManual:!!(c&&c.outManual),hasCi:!!c,
       work,pieceIgnored:type!=='piece'&&pieceAmt>0?Math.round(pieceAmt*100)/100:0};
