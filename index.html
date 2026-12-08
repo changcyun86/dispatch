@@ -668,6 +668,14 @@ textarea{resize:vertical;min-height:70px}
           <button class="btn btn-warn btn-sm" onclick="resetEmployeePin()">重設 PIN</button>
         </div>
       </div>
+      <div style="margin-top:12px;padding-top:12px;border-top:1px solid #eee">
+        <div style="font-size:12px;color:#C62828;margin-bottom:8px">🗑 刪除員工的全部資料（測試帳號、打錯名字用；正式員工的打卡與薪資紀錄依法要保存 5 年，請勿刪除）</div>
+        <div style="display:flex;gap:8px">
+          <input type="text" id="purge-emp" list="purge-emp-list" placeholder="員工姓名（已從名單移除的也可以打）" style="flex:1"><datalist id="purge-emp-list"></datalist>
+          <button class="btn btn-danger btn-sm" onclick="purgeScan()">查詢資料</button>
+        </div>
+        <div id="purge-result" style="font-size:13px;margin-top:8px"></div>
+      </div>
     </div>
     <div class="card">
       <div class="card-title">品名單價資料庫</div>
@@ -6923,9 +6931,73 @@ _empInfoCbs.add(()=>{if(document.getElementById('pg-payslip').classList.contains
 function renderSettingsEmps(){
   const el=document.getElementById('emp-tags');if(!el)return;
   el.innerHTML=window.DB.employees.map((e,i)=>`<span class="tag">${e}<button onclick="removeEmp(${i})">×</button></span>`).join('');
+  {const dl=document.getElementById('purge-emp-list');if(dl)dl.innerHTML=(window.DB.employees||[]).map(e=>`<option value="${dueEsc(e)}">`).join('');}
   const sel=document.getElementById('reset-pin-emp');if(!sel)return;
   sel.innerHTML='<option value="">選擇員工</option>'+window.DB.employees.map(e=>`<option value="${e}">${e}</option>`).join('');
 }
+// ══ 刪除員工全部資料（2026/12）══════════════════════════════════════
+// 先查出這個名字在各處的資料筆數給管理員看，再輸入名字確認才刪。刪除有回報數量的派工後，重新計算受影響訂單的完工數。
+let _purge=null;
+async function purgeCollect(name){
+  const q=(c,f)=>db.collection(c).where(f,'==',name).get();
+  const [ds,cs,es,ms,ps,ts,info,pins,keep,emps]=await Promise.all([q('dispatches','worker'),q('checkins','worker'),q('reportEvents','worker'),q('materialRequests','worker'),
+    db.collection('payslips').get(),db.collection('tempPayslips').get(),
+    db.collection('system').doc('employeeInfo').get(),db.collection('system').doc('workerPins').get(),db.collection('system').doc('materialKeepers').get(),db.collection('system').doc('employees').get()]);
+  const slipDocs=(snap,c)=>snap.docs.filter(d=>d.data().slips&&Object.prototype.hasOwnProperty.call(d.data().slips,name)).map(d=>({c,id:d.id,locked:d.data().status==='locked'}));
+  return{name,
+    dispatches:ds.docs.map(d=>({id:d.id,...d.data()})),checkins:cs.docs.map(d=>d.id),events:es.docs.map(d=>d.id),mats:ms.docs.map(d=>d.id),
+    slips:[...slipDocs(ps,'payslips'),...slipDocs(ts,'tempPayslips')],
+    info:!!(info.exists&&(info.data().byName||{})[name]),pin:!!(pins.exists&&Object.prototype.hasOwnProperty.call(pins.data(),name)),
+    keeper:!!(keep.exists&&(keep.data().list||[]).includes(name)),inList:!!(emps.exists&&(emps.data().list||[]).includes(name))};
+}
+window.purgeScan=async function(){
+  const name=(document.getElementById('purge-emp').value||'').trim();const box=document.getElementById('purge-result');
+  if(!name)return alert('請輸入員工姓名');
+  box.innerHTML='<span style="color:#888">查詢中...</span>';
+  try{_purge=await purgeCollect(name);}catch(e){console.error(e);box.innerHTML='<span style="color:#C62828">查詢失敗，請重試</span>';return;}
+  const P=_purge,rep=P.dispatches.filter(d=>(d.doneQty||0)+(d.defectQty||0)+(d.shortageQty||0)>0);
+  const rows=[
+    ['派工',P.dispatches.length,rep.length?`其中 ${rep.length} 筆有回報數量，刪除後會從訂單完工數扣掉`:''],
+    ['打卡／請假紀錄',P.checkins.length,''],['回報紀錄（產能分析用）',P.events.length,''],['耗材領取',P.mats.length,''],
+    ['薪資單',P.slips.length,P.slips.some(x=>x.locked)?'含已鎖定的薪資單':''],
+    ['員工名單',P.inList?1:0,''],['員工資料（臨時工、日薪）',P.info?1:0,''],['PIN 碼',P.pin?1:0,''],['耗材保管人',P.keeper?1:0,'']];
+  const total=rows.reduce((a,r)=>a+r[1],0);
+  if(!total){box.innerHTML=`<span style="color:#888">找不到「${dueEsc(name)}」的任何資料（名字要完全一樣，含大小寫）</span>`;_purge=null;return;}
+  box.innerHTML=`<div style="background:#FFEBEE;border:1px solid #EF9A9A;border-radius:8px;padding:8px 10px">
+    <div style="font-weight:700;color:#C62828;margin-bottom:4px">「${dueEsc(name)}」的資料</div>
+    ${rows.filter(r=>r[1]).map(r=>`<div>・${r[0]}：<b>${r[1]}</b> 筆${r[2]?` <span style="color:#C62828;font-size:12px">（${r[2]}）</span>`:''}</div>`).join('')}
+    <button class="btn btn-danger btn-sm" style="margin-top:8px" onclick="purgeRun()">全部刪除（無法復原）</button></div>`;
+};
+window.purgeRun=async function(){
+  const P=_purge;if(!P)return;
+  const typed=prompt(`刪除後無法復原。\n請輸入員工姓名「${P.name}」確認：`);
+  if(typed===null)return;if(typed.trim()!==P.name)return alert('姓名不符，已取消');
+  const box=document.getElementById('purge-result');box.innerHTML='<span style="color:#888">刪除中，請勿關閉頁面...</span>';
+  const FV=firebase.firestore.FieldValue;setSS('syncing');
+  try{
+    const del=new Set(P.dispatches.map(d=>String(d.id)));
+    const ordIds=[...new Set(P.dispatches.filter(d=>(d.doneQty||0)+(d.defectQty||0)+(d.shortageQty||0)>0).map(d=>d.orderId).filter(Boolean))];
+    for(const id of del)await db.collection('dispatches').doc(id).delete();
+    // 有回報數量的訂單：用剩下的派工重新計算完工／不良／來料不足
+    for(const oid of ordIds){
+      const os=await db.collection('orders').doc(String(oid)).get();if(!os.exists)continue;
+      const o={id:os.id,...os.data()};
+      const others=(await db.collection('dispatches').where('orderId','==',oid).get()).docs.map(d=>({id:d.id,...d.data()})).filter(d=>!del.has(String(d.id)));
+      await db.collection('orders').doc(o.id).set({...o,...orderTotalsPatch(o,others)});
+    }
+    for(const id of P.checkins)await db.collection('checkins').doc(id).delete();
+    for(const id of P.events)await db.collection('reportEvents').doc(id).delete();
+    for(const id of P.mats)await db.collection('materialRequests').doc(id).delete();
+    for(const x of P.slips)await db.collection(x.c).doc(x.id).update({['slips.'+P.name]:FV.delete()});
+    if(P.info)await db.collection('system').doc('employeeInfo').update({['byName.'+P.name]:FV.delete()});
+    if(P.pin)await db.collection('system').doc('workerPins').update({[P.name]:FV.delete()});
+    if(P.keeper)await db.collection('system').doc('materialKeepers').update({list:FV.arrayRemove(P.name)});
+    if(P.inList)await db.collection('system').doc('employees').update({list:FV.arrayRemove(P.name)});
+    setSS('ok');
+    box.innerHTML=`<span style="color:#2E7D32;font-weight:600">✓ 已刪除「${dueEsc(P.name)}」的全部資料${ordIds.length?`，並重新計算 ${ordIds.length} 張訂單的完工數`:''}。產能分析下次按「重新計算」後就不會再出現。</span>`;
+    document.getElementById('purge-emp').value='';_purge=null;
+  }catch(e){console.error(e);setSS('err');box.innerHTML=`<span style="color:#C62828">刪除到一半失敗：${dueEsc(e.message||e)}。請再按一次「查詢資料」確認剩下的資料後重試。</span>`;}
+};
 window.resetEmployeePin=async function(){
   const emp=document.getElementById('reset-pin-emp').value;
   if(!emp)return alert('請選擇員工');
