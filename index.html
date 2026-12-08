@@ -6163,9 +6163,14 @@ function renderEmpInfo(){
   const list=document.getElementById('empinfo-list');if(!list)return;
   const pm=new Date(Date.now()+8*3600e3).toISOString().slice(0,7);
   const emps=window.DB.employees||[];
-  list.innerHTML=emps.length?`<div class="tbl-wrap"><table class="tbl" style="min-width:560px"><thead><tr><th>員工</th><th>到職日</th><th class="col-num">本月年資獎金</th><th>固定加扣項目</th><th></th></tr></thead><tbody>`+
+  const B=!!window._empBatch;
+  const bar=emps.length?(B?`<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;background:#F3E5F5;border-radius:8px;padding:6px 10px;margin-bottom:6px;font-size:13px">
+      <b style="color:#6A1B9A">批量設定臨時工</b><span style="color:#888">勾選＝臨時工，取消勾選＝正式員工</span>
+      <span style="margin-left:auto;display:flex;gap:6px"><button class="btn btn-sm btn-primary" onclick="empTempBatchSave()">儲存</button><button class="btn btn-sm" onclick="window._empBatch=false;renderEmpInfo()">取消</button></span></div>`
+    :`<div style="text-align:right;margin-bottom:6px"><button class="btn btn-sm" onclick="window._empBatch=true;renderEmpInfo()">☑ 批量設定臨時工</button></div>`):'';
+  list.innerHTML=emps.length?bar+`<div class="tbl-wrap"><table class="tbl" style="min-width:560px"><thead><tr>${B?`<th style="width:60px;color:#6A1B9A"><label style="display:flex;gap:4px;align-items:center;margin:0;cursor:pointer"><input type="checkbox" style="width:auto;margin:0" onchange="document.querySelectorAll('.emp-tmp').forEach(c=>c.checked=this.checked)">臨時</label></th>`:''}<th>員工</th><th>到職日</th><th class="col-num">本月年資獎金</th><th>固定加扣項目</th><th></th></tr></thead><tbody>`+
     emps.map(e=>{const info=EMPINFO.byName[e]||{};const items=info.items||[];
-      return`<tr><td style="font-weight:600">${MAT.esc(e)}</td>
+      return`<tr>${B?`<td><input type="checkbox" class="emp-tmp" data-n="${MAT.esc(e)}" style="width:18px;height:18px;margin:0" ${info.temp?'checked':''}></td>`:''}<td style="font-weight:600">${MAT.esc(e)}</td>
       <td>${info.hireDate?`${info.hireDate}<br><span style="color:#888;font-size:11px">民國 ${toROC(info.hireDate)}・${seniorityYears(info.hireDate,pm)} 年</span>`:'<span style="color:#E65100">未設定</span>'}</td>
       <td class="col-num">${info.hireDate?'$'+seniorityBonus(info.hireDate,pm).toLocaleString():'—'}</td>
       <td style="font-size:12px">${info.temp?`<div style="color:#6A1B9A;font-weight:600;margin-bottom:2px">臨時工・預設${TP_TYPES[info.payType||'piece']}${info.dayRate?`・日薪 $${info.dayRate}`:''}${info.hourRate?`・時薪 $${info.hourRate}`:''}</div>`:''}${items.length?items.map(i=>`${MAT.esc(i.label||'（未命名）')} <span style="color:${i.amount<0?'#C62828':'#2E7D32'}">${i.amount<0?'-':'+'}$${Math.abs(i.amount).toLocaleString()}</span>`).join('<br>'):'<span style="color:#aaa">無</span>'}</td>
@@ -6173,6 +6178,19 @@ function renderEmpInfo(){
     :'<div style="color:#aaa">尚無員工</div>';
   renderEmpInfoEditor();
 }
+// 批量設定臨時工：只改有變動的人，用 merge 寫入（不動到日薪、時薪等其他資料）
+window.empTempBatchSave=async function(){
+  const patch={},on=[],off=[];
+  document.querySelectorAll('.emp-tmp').forEach(c=>{const n=c.dataset.n,info=EMPINFO.byName[n]||{},v=c.checked;
+    if(!!info.temp===v)return;
+    patch[n]={temp:v,...(v&&!info.payType?{payType:'piece'}:{})};(v?on:off).push(n);});
+  if(!on.length&&!off.length){window._empBatch=false;renderEmpInfo();return toast('沒有變動');}
+  try{await db.collection('system').doc('employeeInfo').set({byName:patch},{merge:true});}
+  catch(e){console.error(e);return toast('儲存失敗，請重試');}
+  for(const [n,v] of Object.entries(patch))EMPINFO.byName[n]=Object.assign(EMPINFO.byName[n]||{},v);
+  window._empBatch=false;renderEmpInfo();
+  toast([on.length?`設為臨時工：${on.join('、')}`:'',off.length?`改為正式員工：${off.join('、')}`:''].filter(Boolean).join('；'));
+};
 function renderEmpInfoEditor(){
   const ed=document.getElementById('empinfo-editor');if(!ed)return;
   const f=_empEdit;if(!f){ed.innerHTML='';return;}
