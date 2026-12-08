@@ -2874,7 +2874,7 @@ async function convertToStep1(o,steps){
   const all=window.DB.dispatches.filter(d=>d.orderId===o.id);
   for(const d of all){if(dStep(d))continue;await db.collection('dispatches').doc(String(d.id)).update(p);Object.assign(d,p);}
   const tot=orderTotalsPatch(o,all);
-  if(doneForced(o,tot.done))tot.done=Math.max(o.qty||0,tot.done);
+  if(o.forceDone)tot.done=Math.max(o.qty||0,tot.done); // 改成分工：只有真的強制完成才維持總量
   const names=steps.map(x=>x.name||'');
   await db.collection('orders').doc(o.id).update({...tot,stepCount:n,stepNames:names});
   Object.assign(o,tot,{stepCount:n,stepNames:names});
@@ -2940,7 +2940,12 @@ function shipIssueBox(o){
     <div style="color:#555">訂單 ${o.qty}・完工 ${o.done||0}・可出貨以完工數計${o.defect||o.shortage?'（不良品、來料不足不會出貨）':''}</div>
     ${lines?`<div style="margin-top:4px;color:#333">${lines}</div>`:''}</div>`;
 }
-function doneForced(o,sumDone){return!!o.forceDone||((o.done||0)===(o.qty||0)&&(o.qty||0)>0&&sumDone<(o.qty||0));}
+// 有分工（工序）的訂單不套用「舊版強制完成」的推斷：第 1 道做完時完工數也可能剛好等於總量，但那是工序，不是手動改的
+function doneForced(o,sumDone){
+  if(o.forceDone)return true;
+  if((o.stepCount||0)>=2||o.stepList||(o.steps&&Object.keys(o.steps).length))return false;
+  return(o.done||0)===(o.qty||0)&&(o.qty||0)>0&&sumDone<(o.qty||0);
+}
 function doneCheckHtml(o){
   const sum=doneCheck(o);if(!sum)return'';
   const parts=[];
@@ -5126,7 +5131,7 @@ window.submitNextProcess=async function(orderId){
       note,status:'待完成',createdAt:now,effectiveDate:eff}));
     for(const d of added)await saveDispatch(d);
     const tot=orderTotalsPatch(o,[...ds,...added]);
-    if(doneForced(o,tot.done))tot.done=Math.max(o.qty||0,tot.done);
+    if(o.forceDone)tot.done=Math.max(o.qty||0,tot.done); // 加工序：只有真的強制完成才維持總量（第 1 道做完不是強制完成）
     await db.collection('orders').doc(orderId).update({stepList:list,stepCount:n,stepNames:list.map(x=>x.name||''),...tot});
     if(workers.length)ldRecord([o.name],eff,workers,batchId,now);
     setSS('ok');closeModal();
