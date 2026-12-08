@@ -2803,6 +2803,8 @@ function _outRemKey(){return'out-remind-'+currentWorker+'-'+_twToday();}
 function _outRemHide(){const el=document.getElementById('out-remind');if(el)el.remove();}
 function outRemindCheck(){
   if(!currentWorker||!_ciReady){_outRemHide();return;}
+  // 臨時工有白天班也有晚班，下班時間不固定 → 不跳「記得打卡下班」
+  if(window._tempNames&&window._tempNames.has(currentWorker)){_outRemHide();return;}
   const now=_twHM();
   const ci=getTodayCheckin();
   const cf=WC.conf(_twToday());
