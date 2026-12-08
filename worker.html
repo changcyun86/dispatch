@@ -52,6 +52,7 @@ input:focus{border-color:#185FA5;box-shadow:0 0 0 3px rgba(24,95,165,0.1)}
 .checkin-status.out{background:#f7f7f7;border:1px solid #e0e0e0}
 .pin-key{padding:16px;border-radius:12px;border:1px solid #e0e0e0;background:#fff;cursor:pointer;font-family:inherit;font-size:22px;font-weight:500;color:#1a1a1a;transition:all 0.1s}
 .pin-key:active{background:#E3F2FD;border-color:#185FA5;transform:scale(0.95)}
+body.no-price .pcol{display:none!important}
 </style>
 </head>
 <body>
@@ -378,8 +379,10 @@ db.collection('system').doc('announcements').onSnapshot(s=>{announcements=s.exis
 window._oneByOne=true;
 // 臨時人員名單（下班打卡時，有沒回報的工單要先回報或填原因）
 window._tempNames=new Set();
-db.collection('system').doc('employeeInfo').onSnapshot(s=>{const b=(s.exists&&s.data().byName)||{};window._tempNames=new Set(Object.keys(b).filter(k=>b[k]&&b[k].temp));},()=>{});
-db.collection('system').doc('workerFlow').onSnapshot(s=>{const v=!(s.exists&&s.data().oneByOne===false);if(v!==window._oneByOne){window._oneByOne=v;try{if(currentWorker)renderWorkerMain();}catch(e){}}},()=>{});
+db.collection('system').doc('employeeInfo').onSnapshot(s=>{const b=(s.exists&&s.data().byName)||{};window._tempNames=new Set(Object.keys(b).filter(k=>b[k]&&b[k].temp));applyPriceVis();},()=>{});
+// 管理員設定臨時工看不到單價 → body 加 no-price，所有 .pcol（單價、工資）隱藏
+function applyPriceVis(){try{document.body.classList.toggle('no-price',!!(window._tempHidePrice&&currentWorker&&window._tempNames&&window._tempNames.has(currentWorker)));}catch(e){}}
+db.collection('system').doc('workerFlow').onSnapshot(s=>{window._tempHidePrice=!!(s.exists&&s.data().tempHidePrice);applyPriceVis();const v=!(s.exists&&s.data().oneByOne===false);if(v!==window._oneByOne){window._oneByOne=v;try{if(currentWorker)renderWorkerMain();}catch(e){}}},()=>{});
 function annEsc(t){return String(t||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
 function myAnnouncements(){
   if(!currentWorker)return[];
@@ -1519,8 +1522,8 @@ function renderHistory(){
         ${list.filter(d=>d.adminAdj).map(d=>`<div style="font-size:10px;color:#6A1B9A">管理員調整 ${d.orderNo||''}：${adjQtyText(d.adminAdj).join('　')}</div>`).join('')}
       </td>
       <td style="padding:8px 10px;text-align:right;color:#2E7D32;font-weight:600">${done}</td>
-      <td style="padding:8px 10px;text-align:right;color:#888;font-size:12px">${prices.map(p=>'$'+p).join('<br>')}</td>
-      <td style="padding:8px 10px;text-align:right">${salaryCell}</td>
+      <td class="pcol" style="padding:8px 10px;text-align:right;color:#888;font-size:12px">${prices.map(p=>'$'+p).join('<br>')}</td>
+      <td class="pcol" style="padding:8px 10px;text-align:right">${salaryCell}</td>
       <td style="padding:8px 10px"><span style="padding:2px 6px;border-radius:20px;font-size:11px;${ss.badge}">${st}</span></td>
       <td style="padding:8px 10px;white-space:nowrap">${actionBtn}</td>
     </tr>`;
@@ -1552,8 +1555,8 @@ function renderHistory(){
         ${subText}
       </td>
       <td style="padding:8px 10px;text-align:right;color:#2E7D32;font-weight:600">${d.doneQty||0}</td>
-      <td style="padding:8px 10px;text-align:right;color:#888;font-size:12px">$${d.itemPrice||0}</td>
-      <td style="padding:8px 10px;text-align:right">${salaryCell}</td>
+      <td class="pcol" style="padding:8px 10px;text-align:right;color:#888;font-size:12px">$${d.itemPrice||0}</td>
+      <td class="pcol" style="padding:8px 10px;text-align:right">${salaryCell}</td>
       <td style="padding:8px 10px"><span style="padding:2px 6px;border-radius:20px;font-size:11px;${ss.badge}">${st}</span></td>
       <td style="padding:8px 10px;white-space:nowrap">${actionBtn}</td>
     </tr>`;
@@ -1562,8 +1565,8 @@ function renderHistory(){
   const totalRow=`<tr style="background:#f5f5f5">
     <td colspan="2" style="padding:8px 10px;font-weight:600;font-size:12px;color:#888">合計</td>
     <td style="padding:8px 10px;text-align:right;font-weight:600">${totalDone}</td>
-    <td></td>
-    <td style="padding:8px 10px;text-align:right">
+    <td class="pcol"></td>
+    <td class="pcol" style="padding:8px 10px;text-align:right">
       <div style="font-weight:600;color:#2E7D32;font-size:14px">$${confirmedEarn.toFixed(0)} ✓</div>
       ${pendingEarn>0?`<div style="font-size:11px;color:#E65100">＋預估 $${pendingEarn.toFixed(0)}</div>`:''}
     </td>
@@ -1575,7 +1578,7 @@ function renderHistory(){
   const pLabelVi=historyOffset===0?'tháng này':historyOffset===-1?'tháng trước':'tháng đó';
   const summary=`<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px">
     <div class="metric"><div class="metric-label">${pLabel}完工<br><span style="font-size:10px;color:#bbb">Hoàn thành ${pLabelVi}</span></div><div class="metric-val">${totalDone}</div></div>
-    <div class="metric"><div class="metric-label">${pLabel}加工累計<br><span style="font-size:10px;color:#bbb">Tổng tiền gia công ${pLabelVi}</span></div>
+    <div class="metric pcol"><div class="metric-label">${pLabel}加工累計<br><span style="font-size:10px;color:#bbb">Tổng tiền gia công ${pLabelVi}</span></div>
       <div class="metric-val">$${(confirmedEarn+pendingEarn).toFixed(0)}</div>
       <div style="font-size:11px;color:#888;margin-top:2px">已確認 $${confirmedEarn.toFixed(0)}${pendingEarn>0?`／待確認 $${pendingEarn.toFixed(0)}`:''}</div></div>
   </div>`;
@@ -1586,8 +1589,8 @@ function renderHistory(){
           <th style="text-align:left;padding:8px 10px;font-weight:500;font-size:12px;color:#888">日期</th>
           <th style="text-align:left;padding:8px 10px;font-weight:500;font-size:12px;color:#888">品名</th>
           <th style="text-align:right;padding:8px 10px;font-weight:500;font-size:12px;color:#2E7D32">完工</th>
-          <th style="text-align:right;padding:8px 10px;font-weight:500;font-size:12px;color:#888">單價</th>
-          <th style="text-align:right;padding:8px 10px;font-weight:500;font-size:12px;color:#888">薪資</th>
+          <th class="pcol" style="text-align:right;padding:8px 10px;font-weight:500;font-size:12px;color:#888">單價</th>
+          <th class="pcol" style="text-align:right;padding:8px 10px;font-weight:500;font-size:12px;color:#888">薪資</th>
           <th style="text-align:left;padding:8px 10px;font-weight:500;font-size:12px;color:#888">狀態</th>
           <th style="padding:8px 10px"></th>
         </tr>
@@ -1772,6 +1775,7 @@ function _getOrderRemainBase(o, excludeDispatchId){
 }
 function renderWorkerMain(){
   if(!currentWorker)return;
+  applyPriceVis();
   // 下班未打卡提示
   const missOut=getYesterdayMissingOut();
   const missOutBanner=document.getElementById('miss-out-banner');
@@ -1937,7 +1941,7 @@ function renderWorkerMain(){
   st.innerHTML=`
     <div class="metric"><div class="metric-label">待辦工單<br><span style="font-size:10px;color:#bbb">Việc cần làm</span></div><div class="metric-val">${myPending.length}</div></div>
     <div class="metric"><div class="metric-label">本月完工<br><span style="font-size:10px;color:#bbb">Hoàn thành tháng này</span></div><div class="metric-val">${mDone}</div></div>
-    <div class="metric"><div class="metric-label">本月加工累計<br><span style="font-size:10px;color:#bbb">Tổng tiền gia công tháng này</span></div><div class="metric-val">${mEarn}</div>${mSub}</div>
+    <div class="metric pcol"><div class="metric-label">本月加工累計<br><span style="font-size:10px;color:#bbb">Tổng tiền gia công tháng này</span></div><div class="metric-val">${mEarn}</div>${mSub}</div>
   `;
   // 時間提醒只看畫面上的卡片 → 被工單順序、一次一張擋住的，出現後才提醒（不在待辦分頁也要算對）
   {const gAll=sortPendingGroups(groupPendingByBatch(myPending));
@@ -2012,7 +2016,7 @@ function renderWorkerMain(){
           ${stepTagW(d)}${coWorkHtml([d])}
           <div style="font-size:13px;color:#666;margin-bottom:12px;line-height:2">
             ${qtyBoxHtml([d],remain)}
-            <div>單價 / <span style="color:#aaa">Đơn giá</span>：<strong>$${d.itemPrice}</strong>／件</div>
+            <div class="pcol">單價 / <span style="color:#aaa">Đơn giá</span>：<strong>$${d.itemPrice}</strong>／件</div>
             ${dispNoteBox([d])}
           </div>
           <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;margin-bottom:8px">
@@ -2066,7 +2070,7 @@ function renderWorkerMain(){
           ${stepTagW(first)}${coWorkHtml(list)}
           <div style="font-size:13px;color:#666;margin-bottom:10px;line-height:2">
             ${qtyBoxHtml(list,totalRemain)}
-            <div>單價 / <span style="color:#aaa">Đơn giá</span>：<strong>${prices.map(p=>'$'+p).join('、')}</strong>／件</div>
+            <div class="pcol">單價 / <span style="color:#aaa">Đơn giá</span>：<strong>${prices.map(p=>'$'+p).join('、')}</strong>／件</div>
             ${dispNoteBox(list)}
           </div>
           <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;margin-bottom:8px">
@@ -2218,7 +2222,7 @@ function adjBannerHtml(myAll){
        ${list.map(d=>{const a=d.adminAdj,pr=d.itemPrice||0,f=(a.from&&a.from.done)||0,t=(a.to&&a.to.done)||0;
          return`<div style="font-size:14px;margin-top:8px;padding-top:6px;border-top:1px dashed #CE93D8"><b>${esc(d.groupName||d.orderName)}</b> <span style="color:#888;font-size:12px">${esc(d.orderNo||'')} ${esc(d.orderSpec||'')}　${esc((d.effectiveDate||'').slice(5).replace('-','/'))}</span>
          ${(()=>{const f0=a.from||{},t0=a.to||{};return[['done','完成數量 / Số lượng hoàn thành'],['def','不良 / Lỗi'],['sho','來料不足 / Thiếu liệu']].filter(([k])=>(f0[k]||0)!==(t0[k]||0)).map(([k,lb])=>`<div style="font-size:13px;color:#4A148C;margin-top:4px">${lb}<br>你填 / Bạn nhập <b style="font-size:16px">${f0[k]||0}</b> → 管理員改成 / Sửa thành <b style="font-size:18px;color:#C62828">${t0[k]||0}</b></div>`).join('');})()}
-         ${pr&&f!==t?`<div style="font-size:12px;color:#666">工資 / Tiền công：$${Math.round(f*pr)} → $${Math.round(t*pr)}</div>`:''}</div>`;}).join('')}
+         ${pr&&f!==t?`<div class="pcol" style="font-size:12px;color:#666">工資 / Tiền công：$${Math.round(f*pr)} → $${Math.round(t*pr)}</div>`:''}</div>`;}).join('')}
        <button class="btn" style="width:100%;margin-top:10px;padding:12px;font-size:15px;background:#6A1B9A;border-color:#6A1B9A;color:#fff" onclick="ackAdminAdj()">我知道了 / Đã hiểu</button></div>`;
 }
 window.ackAdminAdj=async function(){
