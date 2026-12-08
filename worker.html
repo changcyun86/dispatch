@@ -972,7 +972,7 @@ function getTodayCheckin(){
 // 已打過的卡：按鈕變灰並停用。
 // 下班：回報數量會自動記下班時間（outTime），那不算按過；只有員工親自按過下班打卡（outManual）才變灰。
 function setCheckinBtns(ci){
-  const set=(id,done)=>{const b=document.getElementById(id);if(!b)return;b.classList.toggle('ci-done',done);b.disabled=done;};
+  const set=(id,done)=>{const b=document.getElementById(id);if(!b)return;b.classList.toggle('ci-done',done);b.disabled=false;}; // 打過的變灰，但可再按一次更正（會通知管理者）
   set('btn-ci-in',!!(ci&&ci.inTime));
   set('btn-ci-out',!!(ci&&ci.outTime&&ci.outManual));
 }
@@ -1131,7 +1131,13 @@ window.cancelLeave=async function(date){
     renderLeaveRecords();
   }catch(e){setSS('err');toast('取消失敗，請重試');}
 }
+// 打卡處理中：連按只算一次（沒有確認視窗後，避免手指連點打兩次）
+let _ciBusy=false,_repunchArm=null,_repunchClr=null;
 window.doCheckin=async function(type){
+  if(_ciBusy)return;_ciBusy=true;
+  try{return await _doCheckin(type);}finally{_ciBusy=false;}
+};
+async function _doCheckin(type){
   if(!currentWorker)return;
   if(!_ciReady){toast(SCOPE_WAIT_MSG);return;}
   const now=new Date();
@@ -1139,12 +1145,27 @@ window.doCheckin=async function(type){
   const timeStr=new Date(now.getTime()+8*60*60*1000).toISOString().slice(11,16); // 台灣時間，不受手機時區設定影響
   const ci=getTodayCheckin();
 
+  // 重複打卡（2026/12）：已打過的卡可以再打一次更正時間。第一次按只提醒，10 秒內再按一次才打，並通知管理者
+  let repunch=null;
   if(type==='in'){
-    if(ci&&ci.inTime)return toast('今日已打過上班卡 / Đã vào ca hôm nay');
+    if(ci&&ci.inTime)repunch={from:ci.inTime};
   }else{
     if(!ci||!ci.inTime)return toast('尚未打上班卡 / Chưa vào ca');
-    // 回報自動記的下班時間（沒有 outManual）可以再按下班打卡更新成實際離開時間
-    if(ci.outTime&&ci.outManual)return toast('今日已打過下班卡 / Đã ra ca hôm nay');
+    // 回報自動記的下班時間（沒有 outManual）可以再按下班打卡更新成實際離開時間（不算重複打卡）
+    if(ci.outTime&&ci.outManual)repunch={from:ci.outTime};
+  }
+  if(repunch){
+    const k=type+'|'+today;
+    if(!(_repunchArm&&_repunchArm.k===k&&Date.now()-_repunchArm.t<10000)){
+      _repunchArm={k,t:Date.now()};
+      const m=document.getElementById('checkin-msg');
+      if(m)m.innerHTML=`<div style="background:#FFF3E0;border:2px solid #FB8C00;border-radius:8px;padding:8px 10px;color:#E65100;font-weight:700;font-size:14px;line-height:1.5;text-align:left">
+        ⚠ 今天已打過${type==='in'?'上班':'下班'}卡（${repunch.from}）<br>打錯時間要更正，請在 10 秒內<u>再按一次</u>，<span style="color:#C62828">會通知管理者</span>。<br>
+        <span style="font-size:13px">Đã chấm ${type==='in'?'vào ca':'ra ca'} lúc ${repunch.from}. Nếu bấm nhầm, bấm lại trong 10 giây để sửa, quản lý sẽ được thông báo.</span></div>`;
+      clearTimeout(_repunchClr);_repunchClr=setTimeout(()=>{const m2=document.getElementById('checkin-msg');if(m2&&_repunchArm&&_repunchArm.k===k){m2.textContent='';_repunchArm=null;}},10000);
+      return;
+    }
+    _repunchArm=null;clearTimeout(_repunchClr);
   }
 
   // 先取得定位再確認
@@ -1176,8 +1197,7 @@ window.doCheckin=async function(type){
   const typeLabel=type==='in'?'上班':'下班';
   const typeLabelVi=type==='in'?'vào ca':'ra ca';
   const distRound=Math.round(dist);
-  const confirmTxt=`確認${typeLabel}打卡？\n時間：${timeStr}\n距工廠：${distRound} 公尺\n\nXác nhận ${typeLabelVi} lúc ${timeStr}?`;
-  if(!confirm(confirmTxt))return;
+  // 2026/12：上下班打卡不再跳確認視窗（手機原生視窗按鈕只有中文）；定位通過就直接打卡，成功訊息附時間與距離
 
   setSS('syncing');
   try{
@@ -1191,6 +1211,15 @@ window.doCheckin=async function(type){
         setSS('err');
         return alert('網路不穩，無法確認今天的打卡紀錄，請稍後再按一次。\nMạng không ổn định, vui lòng thử lại sau.');
       }
+      if(repunch&&srv&&srv.exists&&srv.data().inTime){
+        // 重複打卡：改成這次的時間，原本的時間記下來並通知管理者
+        const from=srv.data().inTime;
+        await db.collection('checkins').doc(id).update({inTime:timeStr,inLat:lat,inLng:lng,inDist:distRound,
+          repunches:firebase.firestore.FieldValue.arrayUnion({type:'in',from,to:timeStr,at:now.toISOString(),dist:distRound,...(SHARED?{sharedDevice:true}:{})}),repunchOpen:true});
+        setSS('ok');document.getElementById('checkin-msg').textContent='';
+        toast(`✅ 上班卡已更正 ${from} → ${timeStr}，已通知管理者 / Đã sửa vào ca ${timeStr}`);
+        return;
+      }
       if(srv&&srv.exists&&srv.data().inTime){
         setSS('ok');
         return alert(`今天已經打過上班卡了（${srv.data().inTime}），不需要再打。\nHôm nay bạn đã vào ca lúc ${srv.data().inTime}.\n\n請按「🔄 重新整理」更新畫面。`);
@@ -1199,12 +1228,13 @@ window.doCheckin=async function(type){
       const keep=srv&&srv.exists&&!srv.data().leave&&(srv.data().partLeaves||[]).length;
       const ciData={worker:currentWorker,date:today,inTime:timeStr,inLat:lat,inLng:lng,inDist:distRound,outTime:null,outLat:null,outLng:null,outDist:null,...(SHARED?{sharedDevice:true}:{})};
       if(keep)await db.collection('checkins').doc(id).set(ciData,{merge:true});else await db.collection('checkins').doc(id).set(ciData);
-      setSS('ok');toast('上班打卡成功 / Vào ca thành công ✓');
+      setSS('ok');toast(`✅ 上班打卡 ${timeStr}（距工廠 ${distRound} 公尺）/ Vào ca ${timeStr} ✓`);
       if(SHARED)sharedAfterCheckin();
     }else{
       // 只更新下班欄位（不用手機上的舊資料整筆覆蓋，避免蓋掉回報時寫入的欄位）；outManual 標記為員工親自按的
-      await db.collection('checkins').doc(id).update({outTime:timeStr,outLat:lat,outLng:lng,outDist:distRound,outManual:true});
-      setSS('ok');toast('下班打卡成功 / Ra ca thành công ✓');
+      await db.collection('checkins').doc(id).update({outTime:timeStr,outLat:lat,outLng:lng,outDist:distRound,outManual:true,
+        ...(repunch?{repunches:firebase.firestore.FieldValue.arrayUnion({type:'out',from:repunch.from,to:timeStr,at:now.toISOString(),dist:distRound,...(SHARED?{sharedDevice:true}:{})}),repunchOpen:true}:{})});
+      setSS('ok');toast(repunch?`✅ 下班卡已更正 ${repunch.from} → ${timeStr}，已通知管理者 / Đã sửa ra ca ${timeStr}`:`✅ 下班打卡 ${timeStr}（距工廠 ${distRound} 公尺）/ Ra ca ${timeStr} ✓`);
       if(SHARED)sharedCountdown('下班打卡完成 / Đã ra ca',3);
     }
   }catch(e){setSS('err');toast('打卡失敗，請重試');}
@@ -2157,7 +2187,9 @@ window.ackAdminAdj=async function(){
   renderWorkerMain();
 };
 function rejBannerHtml(myAll){
-  const rej=myAll.filter(d=>d.adjustStatus==='已拒絕');if(!rej.length)return'';
+  // 退回通知只顯示 2 天（從退回時間算）；之後到「加工記錄」仍看得到退回原因、可以重新填寫
+  const cut=Date.now()-2*864e5;
+  const rej=myAll.filter(d=>d.adjustStatus==='已拒絕'&&new Date(d.rejectedAt||d.lastReportAt||0).getTime()>=cut);if(!rej.length)return'';
   const esc=x=>String(x??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
   return`<div class="card" style="border:2px solid #C62828;background:#FFEBEE">
        <div style="font-size:16px;font-weight:700;color:#C62828">❌ 有 ${rej.length} 筆回報被管理員退回<br><span style="font-size:13px">${rej.length} báo cáo bị quản lý trả lại</span></div>

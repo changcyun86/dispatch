@@ -127,6 +127,7 @@ textarea{resize:vertical;min-height:70px}
 <!-- 管理員待辦事項（所有分頁上方；兩台電腦共用 system/adminTodos） -->
 <div id="todo-bar" style="max-width:1400px;margin:0 auto;padding:0.75rem 1.25rem 0"></div>
 <div id="nomat-alert" style="max-width:1400px;margin:0 auto;padding:0 1.25rem"></div>
+<div id="repunch-alert" style="max-width:1400px;margin:0 auto;padding:0 1.25rem"></div>
 <div id="pg-orders" class="page active">
   <div id="wp-home" style="margin-bottom:0.75rem"></div>
   <div id="rs-note-orders" style="display:none;font-size:12px;color:#555;background:#FFF8E1;border:1px solid #FFE082;border-radius:8px;padding:6px 12px;margin-bottom:8px"></div>
@@ -1353,7 +1354,7 @@ const RS={mode:'loading',HOT_DAYS:7,NEW_DAYS:7,CHUNK:30,
 const RS_RENDER={
   orders:()=>{renderOrders();renderDispatchOrders();updateSysInfo();},
   dispatches:()=>{renderOrders();renderDispatchLog();renderWorkerProgress();renderNoMatAlert();renderDispatchOrders();updateSysInfo();renderNoteAlerts();renderConfirmReports();renderStillList();},
-  checkins:()=>{renderCheckins();renderWorkerProgress();renderLeaveApproval();renderOrders();renderDispatchOrders();}, // 打卡會影響多日工作是否延續
+  checkins:()=>{renderCheckins();renderRepunchAlert();renderWorkerProgress();renderLeaveApproval();renderOrders();renderDispatchOrders();}, // 打卡會影響多日工作是否延續
   shipments:()=>{renderShipping();}
 };
 function rsTWDate(offsetDays){return toTW(new Date(Date.now()+(offsetDays||0)*864e5).toISOString(),false);}
@@ -1680,6 +1681,7 @@ async function rsStart(){
     rsListen('dispatches','d:nomat',db.collection('dispatches').where('noMaterialOpen','==',true)); // 員工按「沒有料了」：不管日期都要顯示
     rsListen('dispatches','d:needConfirm',db.collection('dispatches').where('needConfirm','==',true)); // 員工回報／修改後還沒確認：不管多久以前都要顯示
     rsListen('checkins','c:hot',db.collection('checkins').where('date','>=',RS.hotFrom));
+    rsListen('checkins','c:repunch',db.collection('checkins').where('repunchOpen','==',true)); // 員工重複打卡（更正時間）：按「知道了」前都要顯示
     rsListen('checkins','c:leave',db.collection('checkins').where('status','==','待審核')); // 待審核的請假：不管日期都要顯示
     rsListen('shipments','s:hot',db.collection('shipments').where('date','>=',RS.hotFrom));
   }
@@ -4585,6 +4587,41 @@ function renderNoMatAlert(){
             <button class="btn btn-sm" onclick="noMatOk('${r.list.map(x=>x.id).join(',')}')">知道了</button></span></div></div>`;}).join('')}
   </div>`;
 }
+// ══ 員工重複打卡（2026/12）══════════════════════════════════════════
+// 員工打錯時間可以自己再打一次（改成新時間），系統記下原本時間並在這裡通知；可「改回原本時間」或「知道了」
+function renderRepunchAlert(){
+  const el=document.getElementById('repunch-alert');if(!el)return;
+  const list=(window.DB.checkins||[]).filter(c=>c.repunchOpen&&(c.repunches||[]).length).sort((a,b)=>(b.date||'').localeCompare(a.date||''));
+  if(!list.length){el.innerHTML='';return;}
+  el.innerHTML=`<div style="background:#FFF3E0;border:2px solid #FB8C00;border-radius:8px;padding:8px 12px;margin-top:8px;font-size:13px">
+    <div style="font-weight:700;color:#E65100;margin-bottom:2px">🔁 員工重複打卡（${list.length}）</div>
+    <div style="font-size:12px;color:#888;margin-bottom:4px">員工說打錯時間、自己再打了一次，打卡時間已改成新的。確認沒問題按「知道了」；不對可以改回原本時間。</div>
+    ${list.map(c=>{const id=c.id||`CI-${c.worker}-${c.date}`;
+      const rs=(c.repunches||[]);
+      return`<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:4px 0;border-top:1px dashed #FFCC80">
+        <b>${dueEsc(c.worker)}</b><span style="color:#888">${dueEsc((c.date||'').slice(5).replace('-','/'))}</span>
+        ${rs.map(r=>`<span>${r.type==='in'?'上班':'下班'} <s style="color:#999">${dueEsc(r.from)}</s> → <b style="color:#E65100">${dueEsc(r.to)}</b>${r.dist!=null?` <span style="color:#aaa;font-size:11px">${r.dist}m</span>`:''}</span>`).join('　')}
+        <span style="margin-left:auto;display:flex;gap:6px">
+          ${rs.length?`<button class="btn btn-sm" onclick="repunchUndo('${dueEsc(id)}')">改回原本時間</button>`:''}
+          <button class="btn btn-sm" onclick="repunchOk('${dueEsc(id)}')">知道了</button></span></div>`;}).join('')}</div>`;
+}
+window.repunchOk=async function(id){
+  try{await db.collection('checkins').doc(id).update({repunchOpen:firebase.firestore.FieldValue.delete(),repunchSeenBy:confirmerName(),repunchSeenAt:new Date().toISOString()});}
+  catch(e){toast('更新失敗，請重試');return;}
+  const c=(window.DB.checkins||[]).find(x=>(x.id||`CI-${x.worker}-${x.date}`)===id);if(c)delete c.repunchOpen;
+  renderRepunchAlert();
+};
+window.repunchUndo=async function(id){
+  const c=(window.DB.checkins||[]).find(x=>(x.id||`CI-${x.worker}-${x.date}`)===id);if(!c)return;
+  // 每種（上班／下班）改回最早的原本時間
+  const first={};for(const r of (c.repunches||[]))if(!first[r.type])first[r.type]=r.from;
+  const txt=Object.entries(first).map(([t,v])=>`${t==='in'?'上班':'下班'}改回 ${v}`).join('、');
+  if(!confirm(`${c.worker} ${c.date}：${txt}？`))return;
+  const patch={repunchOpen:firebase.firestore.FieldValue.delete(),repunchUndoBy:confirmerName(),repunchUndoAt:new Date().toISOString()};
+  if(first.in)patch.inTime=first.in;if(first.out)patch.outTime=first.out;
+  try{await db.collection('checkins').doc(id).update(patch);}catch(e){toast('更新失敗，請重試');return;}
+  toast('已改回原本時間');
+};
 window.noMatOk=async function(ids){
   for(const id of String(ids).split(',')){
     try{await db.collection('dispatches').doc(id).update({noMaterialOpen:firebase.firestore.FieldValue.delete(),noMaterialDoneAt:new Date().toISOString(),noMaterialDoneBy:confirmerName()});}catch(e){toast('更新失敗，請重試');return;}
@@ -7332,7 +7369,7 @@ function renderConfirmReports(){
   ).sort((a,b)=>(b.lastReportAt||b.createdAt||'').localeCompare(a.lastReportAt||a.createdAt||''));
   const scanBtn=`<button class="btn btn-sm" style="font-size:11px;padding:3px 8px" onclick="scanOldUnconfirmed()">檢查舊的未確認紀錄</button>`;
   const rejected=window.DB.dispatches.filter(d=>d.adjustStatus==='已拒絕');
-  const rejHtml=rejected.length?`<div style="font-size:12px;color:#C62828;margin:4px 0 8px">已退回、等員工重新填寫（${rejected.length}）：${rejected.map(d=>`${dueEsc(d.worker)} ${dueEsc(d.orderName||'')}`).join('、')}</div>`:'';
+  const rejHtml=''; // 2026/12：退回後管理端不再列「已退回、等員工重新填寫」
   if(!pending.length){el.innerHTML=rejHtml+`<div style="display:flex;justify-content:flex-end;align-items:center;gap:8px;font-size:12px;color:#aaa;margin-bottom:8px">目前沒有待確認回報 ${scanBtn}</div>`;return;}
   const isAdjust=d=>d.adjustStatus==='待確認';
   el.innerHTML=rejHtml+`<div class="card" style="border-left:4px solid #185FA5;padding:0;overflow:hidden">
