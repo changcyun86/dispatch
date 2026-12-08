@@ -643,6 +643,8 @@ textarea{resize:vertical;min-height:70px}
     <div class="card-title" style="margin:0 0 6px">🔒 員工工單顯示</div>
     <label style="display:flex;align-items:center;gap:8px;margin:0;cursor:pointer;font-size:14px"><input type="checkbox" id="wf-one" style="width:auto;margin:0" onchange="wfSave(this.checked)"> 員工一次只看到一張工單，回報數量後才出現下一張</label>
     <div style="font-size:12px;color:#888;margin-top:4px">回報完成、不良或來料不足都算回報；多日工作按「還在做」不算。派工時勾「🔓 不用依序」或品名資料庫設定的，直接顯示。</div>
+    <label style="display:flex;align-items:center;gap:8px;margin:10px 0 0;cursor:pointer;font-size:14px"><input type="checkbox" id="wf-tprice" style="width:auto;margin:0" onchange="wfSaveTP(this.checked)"> 臨時工看得到加工單價與工資</label>
+    <div style="font-size:12px;color:#888;margin-top:4px">不勾：臨時工的手機看不到工單上的單價、「本月加工累計」、加工記錄的單價與薪資欄（正式員工不受影響）。誰是臨時工在「員工薪資資料」設定。</div>
   </div>
   <div class="card" style="margin-bottom:0.75rem">
     <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
@@ -5522,7 +5524,13 @@ window.deletePartLeave=async function(worker,date,id){
 };
 // ══ 員工一次只看一張工單（2026/12）：system/workerFlow {oneByOne}，沒有這份文件＝開啟 ══
 window.WF={oneByOne:true};
-db.collection('system').doc('workerFlow').onSnapshot(s=>{WF.oneByOne=!(s.exists&&s.data().oneByOne===false);const el=document.getElementById('wf-one');if(el)el.checked=WF.oneByOne;},e=>console.warn('workerFlow',e));
+db.collection('system').doc('workerFlow').onSnapshot(s=>{WF.oneByOne=!(s.exists&&s.data().oneByOne===false);const el=document.getElementById('wf-one');if(el)el.checked=WF.oneByOne;
+  WF.tempHidePrice=!!(s.exists&&s.data().tempHidePrice);const tp=document.getElementById('wf-tprice');if(tp)tp.checked=!WF.tempHidePrice;},e=>console.warn('workerFlow',e));
+// 臨時工看不看得到加工單價（system/workerFlow.tempHidePrice；沒設定＝看得到）
+window.wfSaveTP=async function(show){
+  try{await db.collection('system').doc('workerFlow').set({tempHidePrice:!show,updatedAt:new Date().toISOString()},{merge:true});toast(show?'臨時工看得到加工單價與工資':'臨時工看不到加工單價與工資');}
+  catch(e){toast('儲存失敗，請重試');const el=document.getElementById('wf-tprice');if(el)el.checked=!show;}
+};
 window.wfSave=async function(on){
   try{await db.collection('system').doc('workerFlow').set({oneByOne:!!on,updatedAt:new Date().toISOString()},{merge:true});toast(on?'已開啟：員工一次只看到一張工單':'已關閉：員工看到全部工單');}
   catch(e){toast('儲存失敗，請重試');}
