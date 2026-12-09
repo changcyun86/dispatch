@@ -3727,8 +3727,19 @@ window.forceCompleteOrder=async function(orderId){
   if(!confirm(`確定強制完成「${o.name}」？\n將把已加工數量設為訂單總量 ${o.qty}。`))return;
   // forceDone：標記為強制完成（之後依派工回報重新加總時，完工數維持訂單總量；完工數檢查也不會再提醒）
   await saveOrder({...o,done:o.qty,forceDone:{at:new Date().toISOString(),reported:o.done||0}});
+  // 前幾天派、一直沒回報的派工：保留資料但不再理會（不再提醒、員工加工記錄不顯示）；當天的仍可讓員工補填
+  let hid=0;
+  try{
+    const today=twToday();
+    const ds=(await db.collection('dispatches').where('orderId','==',orderId).get()).docs.map(x=>({id:x.id,...x.data()}));
+    for(const d of ds){
+      if((d.doneQty||0)+(d.defectQty||0)+(d.shortageQty||0)>0||d.groupReportedAt||!d.worker)continue;
+      if(dispWorkDate(d)>=today||multiActiveToday(d))continue;
+      await db.collection('dispatches').doc(String(d.id)).update({forceHidden:true,noReportOk:true,noReportOkBy:'強制完成'});hid++;
+    }
+  }catch(e){console.warn('forceHidden',e);}
   closeModal();
-  toast(`已強制完成：${o.name}`);
+  toast(`已強制完成：${o.name}${hid?`（前幾天沒回報的 ${hid} 筆不再提醒）`:''}`);
 }
 window.editOrderNo=async function(orderId, currentNo){
   const newNo=prompt('修改訂單號：', currentNo);
