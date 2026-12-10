@@ -464,7 +464,9 @@ textarea{resize:vertical;min-height:70px}
 <div id="pg-checkin" class="page">
   <div class="section-hdr">
     <strong style="font-size:15px">打卡記錄</strong>
-    <button class="btn btn-sm" style="background:#F3E5F5;color:#6A1B9A;border-color:#CE93D8" onclick="openAdminLeave()">＋ 代登請假</button>
+    <span style="display:flex;gap:6px">
+      <button class="btn btn-sm" onclick="printCheckins()">🖨 列印</button>
+      <button class="btn btn-sm" style="background:#F3E5F5;color:#6A1B9A;border-color:#CE93D8" onclick="openAdminLeave()">＋ 代登請假</button></span>
   </div>
   <!-- 待審核請假申請 -->
   <div id="leave-approval-section" style="margin-bottom:1rem"></div>
@@ -645,6 +647,14 @@ textarea{resize:vertical;min-height:70px}
     <div style="font-size:12px;color:#888;margin-top:4px">回報完成、不良或來料不足都算回報；多日工作按「還在做」不算。派工時勾「🔓 不用依序」或品名資料庫設定的，直接顯示。</div>
     <label style="display:flex;align-items:center;gap:8px;margin:10px 0 0;cursor:pointer;font-size:14px"><input type="checkbox" id="wf-tprice" style="width:auto;margin:0" onchange="wfSaveTP(this.checked)"> 臨時工看得到加工單價與工資</label>
     <div style="font-size:12px;color:#888;margin-top:4px">不勾：臨時工的手機看不到工單上的單價、「本月加工累計」、加工記錄的單價與薪資欄（正式員工不受影響）。誰是臨時工在「員工薪資資料」設定。</div>
+  </div>
+  <div class="card" style="margin-bottom:0.75rem">
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+      <div class="card-title" style="margin:0">📱 共用裝置（現場公司手機／平板）</div>
+      <button class="btn btn-sm" onclick="sdAdd()">＋ 登記一支共用手機</button>
+    </div>
+    <div style="font-size:12px;color:#888;margin:6px 0">每支共用手機有自己的專用連結。在那支手機用專用連結開啟（存成主畫面捷徑或書籤），就一定是共用模式：打卡後自動登出、不記住上一個人；手機的瀏覽資料被清掉也不影響。刪除後，那支手機下次開啟就回到一般模式。</div>
+    <div id="sd-list"></div>
   </div>
   <div class="card" style="margin-bottom:0.75rem">
     <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
@@ -5538,6 +5548,49 @@ window.WF={oneByOne:true};
 db.collection('system').doc('workerFlow').onSnapshot(s=>{WF.oneByOne=!(s.exists&&s.data().oneByOne===false);const el=document.getElementById('wf-one');if(el)el.checked=WF.oneByOne;
   WF.tempHidePrice=!!(s.exists&&s.data().tempHidePrice);const tp=document.getElementById('wf-tprice');if(tp)tp.checked=!WF.tempHidePrice;},e=>console.warn('workerFlow',e));
 // 臨時工看不看得到加工單價（system/workerFlow.tempHidePrice；沒設定＝看得到）
+// ══ 共用裝置登記（2026/12）══════════════════════════════════════════
+// system/sharedDevices.byToken[token]={name,createdAt,lastSeen}；共用手機用 worker.html?sd=token 開啟 → 自動開啟共用模式
+window.SD={byToken:{}};
+db.collection('system').doc('sharedDevices').onSnapshot(s=>{SD.byToken=(s.exists&&s.data().byToken)||{};renderSD();},()=>{});
+function sdUrl(t){const base=location.href.replace(/[^/]*([?#].*)?$/,'');return base+'worker.html?sd='+t;}
+function renderSD(){
+  const el=document.getElementById('sd-list');if(!el)return;
+  const L=Object.entries(SD.byToken).sort((a,b)=>(a[1].createdAt||'').localeCompare(b[1].createdAt||''));
+  if(!L.length){el.innerHTML='<div style="color:#aaa;font-size:13px">還沒有登記共用手機</div>';return;}
+  el.innerHTML=L.map(([t,x])=>`<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:6px 0;border-top:1px solid #f0f0f0;font-size:13px">
+      <b>${dueEsc(x.name||'')}</b>
+      <span style="color:#888">${x.lastSeen?'最後使用 '+dueEsc(toTW(x.lastSeen).slice(5,16).replace('T',' ')):'還沒用專用連結開過'}</span>
+      <span style="margin-left:auto;display:flex;gap:6px">
+        <button class="btn btn-sm" onclick="sdShow('${t}')">連結／QR code</button>
+        <button class="btn btn-sm" style="color:#C62828" onclick="sdDel('${t}')">刪除</button></span></div>`).join('');
+}
+window.sdAdd=async function(){
+  const name=(prompt('這支共用手機的名稱（例如：現場 iPhone、包裝區平板）：')||'').trim();if(!name)return;
+  const a=new Uint8Array(6);crypto.getRandomValues(a);const t=[...a].map(x=>x.toString(36).padStart(2,'0')).join('').slice(0,10);
+  try{await db.collection('system').doc('sharedDevices').set({byToken:{[t]:{name,createdAt:new Date().toISOString()}}},{merge:true});}
+  catch(e){return toast('儲存失敗，請重試');}
+  SD.byToken[t]={name,createdAt:new Date().toISOString()};renderSD();sdShow(t);
+};
+window.sdDel=async function(t){
+  const x=SD.byToken[t];if(!x||!confirm(`刪除共用手機「${x.name}」？\n那支手機下次開啟就回到一般模式（不會自動登出）。`))return;
+  try{await db.collection('system').doc('sharedDevices').update({['byToken.'+t]:firebase.firestore.FieldValue.delete()});}catch(e){return toast('刪除失敗，請重試');}
+  delete SD.byToken[t];renderSD();toast('已刪除');
+};
+window.sdShow=function(t){
+  const x=SD.byToken[t]||{},url=sdUrl(t);
+  document.getElementById('modal-title-txt').textContent='共用手機：'+(x.name||'');
+  document.getElementById('modal-content').innerHTML=`<div style="font-size:14px;line-height:1.7">
+      <div style="text-align:center;margin:6px 0 10px"><img id="sd-qr" alt="QR code" style="width:220px;height:220px;image-rendering:pixelated;border:1px solid #eee"></div>
+      <ol style="padding-left:20px;margin:0 0 10px">
+        <li>用那支共用手機的相機掃上面的 QR code，打開連結。</li>
+        <li>畫面最下面出現綠色「✅ 完成 / 換人」就表示成功。</li>
+        <li><b>把這個頁面存成主畫面捷徑或書籤</b>（iPhone：分享 → 加入主畫面），以後都從這裡開。</li></ol>
+      <div style="display:flex;gap:6px"><input readonly value="${dueEsc(url)}" style="flex:1;margin:0;font-size:12px" onclick="this.select()">
+        <button class="btn btn-sm" onclick="navigator.clipboard&&navigator.clipboard.writeText('${dueEsc(url)}').then(()=>toast('已複製連結'))">複製</button></div></div>`;
+  document.getElementById('dispatch-modal').style.display='flex';
+  const draw=()=>{try{const q=qrcode(0,'M');q.addData(url);q.make();document.getElementById('sd-qr').src=q.createDataURL(6,8);}catch(e){}};
+  if(window.qrcode)draw();else{const sc=document.createElement('script');sc.src='https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js';sc.onload=draw;document.head.appendChild(sc);}
+};
 window.wfSaveTP=async function(show){
   try{await db.collection('system').doc('workerFlow').set({tempHidePrice:!show,updatedAt:new Date().toISOString()},{merge:true});toast(show?'臨時工看得到加工單價與工資':'臨時工看不到加工單價與工資');}
   catch(e){toast('儲存失敗，請重試');const el=document.getElementById('wf-tprice');if(el)el.checked=!show;}
@@ -5677,6 +5730,33 @@ function renderCIWorkers(){
   });
 }
 
+// 列印打卡記錄：印目前畫面上的結果（依日期／依員工的清單，或月表、工作日曆），去掉按鈕與輸入框
+window.printCheckins=function(){
+  const month=ciMode==='matrix'||ciMode==='cal';
+  const src=document.getElementById(month?'ci-month-view':'ci-list-view');
+  if(!src||!src.innerText.trim()||/請選擇查詢條件|請選擇員工/.test(src.innerText)&&!src.querySelector('tbody tr td:nth-child(2)'))return alert('請先查詢要列印的打卡記錄');
+  const box=src.cloneNode(true);
+  box.querySelectorAll('button,input,select,textarea,.no-print').forEach(e=>e.remove());
+  box.querySelectorAll('[style*="display:none"],[style*="display: none"]').forEach(e=>e.remove());
+  const esc=x=>String(x??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+  const v=id=>(document.getElementById(id)||{}).value||'';
+  const title={date:'打卡記錄（依日期）',worker:'打卡記錄（依員工）',matrix:'打卡月表',cal:'工作日曆'}[ciMode]||'打卡記錄';
+  const sub=ciMode==='date'?`${v('ci-from')} ～ ${v('ci-to')}　${v('ci-worker-d')||'全部員工'}`
+    :ciMode==='worker'?`${v('ci-worker-w')}　${(document.getElementById('ci-worker-period')||{}).innerText||''}`:'';
+  const w=window.open('','_blank','width=1000,height=750');
+  w.document.write(`<!DOCTYPE html><html><head><meta charset="UTF-8"><title>${esc(title)}</title>
+  <style>body{font-family:'Microsoft JhengHei',sans-serif;font-size:12px;padding:16px;color:#222}h2{font-size:18px;margin:0 0 4px}p.sub{color:#666;margin:0 0 12px}
+  table{width:100%;border-collapse:collapse}th,td{border:1px solid #ccc;padding:5px 7px;text-align:left;vertical-align:top}th{background:#f5f5f5}
+  .card{border:none!important;box-shadow:none!important;padding:0!important;margin:0 0 10px!important}.grid4{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:10px}
+  .metric{border:1px solid #ddd;border-radius:6px;padding:6px 10px}.metric-value{font-size:16px;font-weight:700}
+  *{overflow:visible!important;max-width:none!important;position:static!important}
+  ${month?'table{table-layout:fixed;font-size:9px}th,td{padding:2px 1px;text-align:center}td:first-child,th:first-child{width:52px;text-align:left}':''}
+  @media print{.pbtn{display:none}@page{size:A4 landscape;margin:8mm}}</style></head><body>
+  <h2>${esc(title)}</h2><p class="sub">${esc(sub)}　列印時間：${toTW(new Date().toISOString()).slice(0,16).replace('T',' ')}</p>
+  ${box.innerHTML}
+  <div class="pbtn" style="margin-top:16px;text-align:right"><button onclick="window.print()">列印</button></div></body></html>`);
+  w.document.close();
+};
 window.setCIMode=function(mode){
   ciMode=mode;
   document.getElementById('ci-filter-date').style.display=mode==='date'?'block':'none';
