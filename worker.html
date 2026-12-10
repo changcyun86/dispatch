@@ -2013,8 +2013,8 @@ function renderWorkerMain(){
   // 時間提醒視窗（開始時間到、必須完成）只提醒畫面上看得到的工單；還沒輪到的，出現後才提醒
   window._untilList=window._myVisibleNow.filter(d=>d.untilTime&&!d.multiDay);
   window._startList=window._myVisibleNow.filter(d=>d.startTime&&!d.multiDay);
-  tasks.innerHTML=(()=>{
-    const groups=_shown;
+  // 顯示順序：要依序的在最上面 →「已排定下一張」→「不用依序」的放最後
+  const _renderGroups=(groups)=>{
     return groups.map(group=>{
       if(group.length===1){
         // 單筆工單
@@ -2107,10 +2107,11 @@ function renderWorkerMain(){
         </div>`;
       }
     }).join('');
-  })();
+  };
+  tasks.innerHTML=_renderGroups(_shown.filter(g=>!_isFree(g)));
   if(_incomplete.length)tasks.insertAdjacentHTML('afterbegin',_incomplete.map(incompleteCardHtml).join(''));
   {const rb=rejBannerHtml(myAll)+adjBannerHtml(myAll);if(rb)tasks.insertAdjacentHTML('afterbegin',rb);}
-  tasks.insertAdjacentHTML('beforeend',seqNextHtml()+previewHtml());
+  tasks.insertAdjacentHTML('beforeend',seqNextHtml()+_renderGroups(_shown.filter(g=>_isFree(g)))+previewHtml());
   if((window._seqInfo||{}).total>1&&!(window._lockedGroups||[]).length&&!window._hasPrio)tasks.insertAdjacentHTML('afterbegin','<div style="background:#EDE7F6;color:#4527A0;border-radius:8px;padding:8px 12px;margin-bottom:10px;font-size:14px;font-weight:700;text-align:center">🔢 今天的工單要照順序做<br><span style="font-size:12px">Hôm nay làm theo thứ tự</span></div>');
   if(window._hasPrio&&!(window._lockedGroups||[]).length)tasks.insertAdjacentHTML('afterbegin','<div style="background:#E3F2FD;color:#1565C0;border-radius:8px;padding:8px 12px;margin-bottom:10px;font-size:14px;font-weight:700;text-align:center">請依順序加工 ①→②→③<br><span style="font-size:12px">Hãy làm theo thứ tự ①→②→③</span></div>');
 }
