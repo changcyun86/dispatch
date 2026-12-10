@@ -465,6 +465,7 @@ textarea{resize:vertical;min-height:70px}
   <div class="section-hdr">
     <strong style="font-size:15px">打卡記錄</strong>
     <span style="display:flex;gap:6px">
+      <button class="btn btn-sm" style="background:#E3F2FD;color:#1565C0;border-color:#90CAF9" onclick="ciEdit()">＋ 補登打卡</button>
       <button class="btn btn-sm" onclick="printCheckins()">🖨 列印</button>
       <button class="btn btn-sm" style="background:#F3E5F5;color:#6A1B9A;border-color:#CE93D8" onclick="openAdminLeave()">＋ 代登請假</button></span>
   </div>
@@ -5731,6 +5732,45 @@ function renderCIWorkers(){
 }
 
 // 列印打卡記錄：印目前畫面上的結果（依日期／依員工的清單，或月表、工作日曆），去掉按鈕與輸入框
+// ══ 補登／修改打卡（2026/12）══════════════════════════════════════════
+// 管理員幫忘記打卡、打錯的員工補登或修改上下班時間；每次修改記在 editLog（誰、何時、原本→新的、原因）
+window.ciEdit=function(worker,date){
+  const c=worker?(window.DB.checkins||[]).find(x=>x.worker===worker&&x.date===date):null;
+  const emps=window.DB.employees||[];
+  document.getElementById('modal-title-txt').textContent=c?'修改打卡':'補登打卡';
+  document.getElementById('modal-content').innerHTML=`<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+      <div><label>員工</label>${c?`<div style="font-weight:600;padding:8px 0">${ciEsc(worker)}</div>`:`<select id="cie-w"><option value="">-- 選擇員工 --</option>${emps.map(e=>`<option value="${ciEsc(e)}">${ciEsc(e)}</option>`).join('')}</select>`}</div>
+      <div><label>日期</label>${c?`<div style="font-weight:600;padding:8px 0">${date}</div>`:`<input type="date" id="cie-d" value="${twToday()}" max="${twToday()}">`}</div>
+      <div><label>上班時間</label><input type="time" id="cie-in" value="${c&&c.inTime?String(c.inTime).slice(0,5):''}"></div>
+      <div><label>下班時間 <span style="color:#aaa;font-weight:400">（還沒下班可空白）</span></label><input type="time" id="cie-out" value="${c&&c.outTime?String(c.outTime).slice(0,5):''}"></div>
+    </div>
+    <label style="margin-top:8px">原因 <span style="color:#aaa;font-weight:400">（例如：忘記打卡、手機沒電）</span></label>
+    <input type="text" id="cie-note" placeholder="必填">
+    <div id="cie-err" style="color:#C62828;font-size:13px;min-height:18px;margin-top:4px"></div>
+    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:6px"><button class="btn btn-sm" onclick="closeModal()">取消</button><button class="btn btn-primary btn-sm" onclick="ciEditSave(${c?`'${ciEsc(worker)}','${date}'`:''})">儲存</button></div>
+    ${c&&(c.editLog||[]).length?`<div style="margin-top:12px;font-size:12px;color:#888"><b>修改紀錄</b>${c.editLog.map(x=>`<div>${toTW(x.at).slice(5,16).replace('T',' ')} ${ciEsc(x.by)}：上班 ${x.from.in||'—'}→${x.to.in||'—'}　下班 ${x.from.out||'—'}→${x.to.out||'—'}${x.note?'（'+ciEsc(x.note)+'）':''}</div>`).join('')}</div>`:''}`;
+  document.getElementById('dispatch-modal').style.display='flex';
+};
+window.ciEditSave=async function(worker,date){
+  const err=t=>{document.getElementById('cie-err').textContent=t;};
+  worker=worker||document.getElementById('cie-w')?.value;date=date||document.getElementById('cie-d')?.value;
+  const tin=document.getElementById('cie-in').value,tout=document.getElementById('cie-out').value,note=document.getElementById('cie-note').value.trim();
+  if(!worker)return err('請選擇員工');if(!date)return err('請選擇日期');if(date>twToday())return err('不能補登未來的日期');
+  if(!tin)return err('請填上班時間');if(tout&&tout<=tin)return err('下班時間要晚於上班時間');if(!note)return err('請填原因');
+  const id=`CI-${worker}-${date}`;
+  const old=(window.DB.checkins||[]).find(x=>x.worker===worker&&x.date===date)||(await db.collection('checkins').doc(id).get().then(s=>s.exists?s.data():null).catch(()=>null));
+  if(old&&old.leave&&old.status!=='拒絕'&&!confirm(`${worker} ${date} 有全天請假（${old.leaveType||'請假'}），確定要補登打卡嗎？`))return;
+  const from={in:old&&old.inTime?String(old.inTime).slice(0,5):'',out:old&&old.outTime?String(old.outTime).slice(0,5):''};
+  if(from.in===tin&&from.out===(tout||''))return err('時間沒有改變');
+  const log={at:new Date().toISOString(),by:confirmerName(),from,to:{in:tin,out:tout||''},note};
+  const patch={worker,date,inTime:tin,byAdmin:true,editLog:firebase.firestore.FieldValue.arrayUnion(log)};
+  if(tout){patch.outTime=tout;patch.outManual=true;patch.outByAdmin=true;}
+  else if(from.out){patch.outTime=firebase.firestore.FieldValue.delete();patch.outManual=firebase.firestore.FieldValue.delete();}
+  setSS('syncing');
+  try{await db.collection('checkins').doc(id).set(patch,{merge:true});setSS('ok');}
+  catch(e){setSS('err');return err('儲存失敗，請重試');}
+  closeModal();toast(`已${old&&old.inTime?'修改':'補登'} ${worker} ${date} 打卡`);
+};
 window.printCheckins=function(){
   const month=ciMode==='matrix'||ciMode==='cal';
   const src=document.getElementById(month?'ci-month-view':'ci-list-view');
@@ -5877,7 +5917,8 @@ function renderCheckins(){
       <td style="font-weight:500">${hours}</td>
       <td style="font-size:12px;color:#888">${c.inDist!=null?`${c.inDist}m`:'-'}</td>
       <td style="font-size:12px;color:#888">${c.outDist!=null?`${c.outDist}m`:'-'}</td>
-      <td>${statusBadge}${ciConfirmBadge(c)}${ciPartHtml(c)}</td>
+      <td>${statusBadge}${ciConfirmBadge(c)}${ciPartHtml(c)}${(c.editLog||[]).length?` <span class="badge" style="background:#E3F2FD;color:#1565C0" title="${ciEsc((c.editLog||[]).map(x=>`${toTW(x.at).slice(5,16).replace('T',' ')} ${x.by}：上班 ${x.from.in||'—'}→${x.to.in||'—'}　下班 ${x.from.out||'—'}→${x.to.out||'—'}${x.note?'（'+x.note+'）':''}`).join('\n'))}">管理員改過</span>`:''}
+        <a href="javascript:void(0)" class="no-print" onclick="ciEdit('${ciEsc(c.worker)}','${c.date}')" style="font-size:12px;margin-left:4px">✏ 修改</a></td>
     </tr>`;
   }).join('');
 
