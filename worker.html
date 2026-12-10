@@ -1209,7 +1209,9 @@ async function _doCheckin(type,opt){
       if(m)m.innerHTML=`<div style="background:#FFF3E0;border:2px solid #FB8C00;border-radius:8px;padding:8px 10px;color:#E65100;font-weight:700;font-size:14px;line-height:1.5;text-align:left">
         ⚠ 今天已打過${type==='in'?'上班':'下班'}卡（${repunch.from}）<br>打錯時間要更正，請在 10 秒內<u>再按一次</u>，<span style="color:#C62828">會通知管理者</span>。<br>
         <span style="font-size:13px">Đã chấm ${type==='in'?'vào ca':'ra ca'} lúc ${repunch.from}. Nếu bấm nhầm, bấm lại trong 10 giây để sửa, quản lý sẽ được thông báo.</span></div>`;
-      clearTimeout(_repunchClr);_repunchClr=setTimeout(()=>{const m2=document.getElementById('checkin-msg');if(m2&&_repunchArm&&_repunchArm.k===k){m2.textContent='';_repunchArm=null;}},10000);
+      clearTimeout(_repunchClr);_repunchClr=setTimeout(()=>{const m2=document.getElementById('checkin-msg');if(m2&&_repunchArm&&_repunchArm.k===k){m2.textContent='';_repunchArm=null;
+        // 共用手機：已打過卡、按一次後沒有要更正 → 自動登出
+        if(SHARED&&currentWorker)sharedCountdown('已打過卡 / Đã chấm công',3);}},10000);
       return;
     }
     _repunchArm=null;clearTimeout(_repunchClr);
@@ -1265,10 +1267,11 @@ async function _doCheckin(type,opt){
           repunches:firebase.firestore.FieldValue.arrayUnion({type:'in',from,to:timeStr,at:now.toISOString(),dist:distRound,...(SHARED?{sharedDevice:true}:{})}),repunchOpen:true});
         setSS('ok');document.getElementById('checkin-msg').textContent='';
         toast(`✅ 上班卡已更正 ${from} → ${timeStr}，已通知管理者 / Đã sửa vào ca ${timeStr}`);
+        if(SHARED)sharedCountdown('上班卡已更正 / Đã sửa vào ca',3);
         return;
       }
       if(srv&&srv.exists&&srv.data().inTime){
-        setSS('ok');
+        setSS('ok');if(SHARED)setTimeout(()=>sharedCountdown('今天已打過上班卡 / Đã vào ca',3),300);
         return alert(`今天已經打過上班卡了（${srv.data().inTime}），不需要再打。\nHôm nay bạn đã vào ca lúc ${srv.data().inTime}.\n\n請按「🔄 重新整理」更新畫面。`);
       }
       // 當天先登了時段請假（文件已存在、沒有上班時間）→ 合併寫入，保留請假紀錄
