@@ -256,6 +256,7 @@ textarea{resize:vertical;min-height:70px}
         <select id="daily-worker" style="font-size:13px" onchange="renderDailyReport()">
           <option value="">全部</option>
         </select>
+        <span class="kf" data-k="daily" data-cb="renderDailyReport();renderConfirmReports()"></span>
       </div>
       <div style="display:flex;align-items:center;gap:8px;flex:1;min-width:180px">
         <span style="font-size:13px;color:#888;white-space:nowrap">🔍 品名</span>
@@ -342,7 +343,7 @@ textarea{resize:vertical;min-height:70px}
       <div id="d-due-alert" style="display:none;font-size:12px;margin-top:6px;padding:6px 10px;background:#FFF8F8;border:1px solid #F5C6C6;border-radius:8px;max-height:170px;overflow-y:auto"></div>
       <div id="d-order-list" style="max-height:280px;overflow-y:auto;border:1px solid #e0e0e0;border-radius:8px;background:#fafafa;margin-top:4px"></div>
       <div id="d-order-info" style="font-size:12px;color:#888;margin-top:8px;line-height:1.8;background:#E3F2FD;border:1px solid #90CAF9;border-radius:8px;padding:8px 10px;display:none"></div>
-      <label style="margin-top:12px">指派員工（可多選）</label>
+      <label style="margin-top:12px;display:flex;align-items:center;gap:10px;flex-wrap:wrap">指派員工（可多選）<span class="kf" data-k="disp" data-cb="renderDispatchWorkers()"></span></label>
       <div id="d-worker-checks" onchange="prodDispatchEst();renderDispatchLog();dQtyHint()" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:6px;margin-top:4px;max-height:150px;overflow-y:auto;padding:4px;border:1px solid #e0e0e0;border-radius:8px;background:#fafafa"></div>
       <div id="d-est-combo" style="display:none;font-size:12px;color:#1565C0;margin-top:6px"></div>
       <div style="display:grid;grid-template-columns:minmax(150px,1fr) 2fr;gap:12px;margin-top:8px">
@@ -463,7 +464,7 @@ textarea{resize:vertical;min-height:70px}
 <!-- 打卡記錄 -->
 <div id="pg-checkin" class="page">
   <div class="section-hdr">
-    <strong style="font-size:15px">打卡記錄</strong>
+    <span style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><strong style="font-size:15px">打卡記錄</strong><span class="kf" data-k="ci" data-cb="renderCheckins()"></span></span>
     <span style="display:flex;gap:6px">
       <button class="btn btn-sm" style="background:#E3F2FD;color:#1565C0;border-color:#90CAF9" onclick="ciEdit()">＋ 補登打卡</button>
       <button class="btn btn-sm" onclick="printCheckins()">🖨 列印</button>
@@ -535,6 +536,7 @@ textarea{resize:vertical;min-height:70px}
       <div style="flex:1;min-width:130px"><label>起始日期</label><input type="date" id="sal-from"></div>
       <div style="flex:1;min-width:130px"><label>結束日期</label><input type="date" id="sal-to"></div>
       <div style="flex:1;min-width:130px"><label>員工（可選）</label><select id="sal-worker"><option value="">全部員工</option></select></div>
+      <div style="min-width:130px"><label>員工類別</label><div style="margin-top:4px"><span class="kf" data-k="sal" data-cb="calcSalary()"></span></div></div>
       <div style="flex:1;min-width:130px"><label>品名（可選）</label><input type="text" id="sal-keyword" placeholder="搜尋品名..."></div>
       <button class="btn btn-primary btn-sm" onclick="calcSalary()">計算薪資</button>
     </div>
@@ -656,6 +658,14 @@ textarea{resize:vertical;min-height:70px}
     </div>
     <div style="font-size:12px;color:#888;margin:6px 0">每支共用手機有自己的專用連結。在那支手機用專用連結開啟（存成主畫面捷徑或書籤），就一定是共用模式：打卡後自動登出、不記住上一個人；手機的瀏覽資料被清掉也不影響。刪除後，那支手機下次開啟就回到一般模式。</div>
     <div id="sd-list"></div>
+  </div>
+  <div class="card" style="margin-bottom:0.75rem">
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+      <div class="card-title" style="margin:0">👷 組長</div>
+      <button class="btn btn-sm" onclick="leadEdit()">＋ 設定組長</button>
+    </div>
+    <div style="font-size:12px;color:#888;margin:6px 0">組長的手機會多一個「👷 組員」分頁，看得到組員今天的打卡、工單品名、回報數量、哪張還沒回報（只能看，不能代填）。可以設定多位組長，例如代班的人。</div>
+    <div id="lead-list"></div>
   </div>
   <div class="card" style="margin-bottom:0.75rem">
     <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
@@ -3017,8 +3027,9 @@ function renderCIMatrix(box){
   const ym=ciCurMonth(),dates=WC.monthDates(ym),from=dates[0],to=dates[dates.length-1],today=twToday();
   if(!rsEnsure('ci',from,to,()=>renderCheckins())){box.innerHTML=ciMonthBar()+'<div class="card" style="text-align:center;color:#888">⏳ 載入中...</div>';return;}
   const cis=window.DB.checkins.filter(c=>c.date>=from&&c.date<=to);
-  const workers=[...window.DB.employees];
+  let workers=[...window.DB.employees];
   cis.forEach(c=>{if(c.worker&&!workers.includes(c.worker))workers.push(c.worker);});
+  workers=workers.filter(w=>kfOk('ci',w));
   const map=new Map();
   for(const c of cis){
     const k=c.worker+'|'+c.date,cur=map.get(k)||{};
@@ -4062,7 +4073,8 @@ window.toggleBoxOrder=function(id,on){
 };
 function renderDispatchWorkers(){
   const cont=document.getElementById('d-worker-checks');if(!cont)return;
-  cont.innerHTML=window.DB.employees.map(e=>`<label style="display:flex;align-items:center;gap:6px;font-size:13px;cursor:pointer;padding:4px 8px;border-radius:6px;border:1px solid #e0e0e0;background:#fff"><input type="checkbox" value="${e}" style="width:auto;margin:0"><span>${e}<span class="prod-wk-est" data-w="${e}" style="display:block;font-size:10px;color:#888;line-height:1.3"></span></span></label>`).join('');
+  const was=new Set([...cont.querySelectorAll('input:checked')].map(c=>c.value));
+  cont.innerHTML=window.DB.employees.filter(e=>kfOk('disp',e)).map(e=>`<label style="display:flex;align-items:center;gap:6px;font-size:13px;cursor:pointer;padding:4px 8px;border-radius:6px;border:1px solid #e0e0e0;background:#fff"><input type="checkbox" value="${e}" style="width:auto;margin:0"${was.has(e)?' checked':''}><span>${e}<span class="prod-wk-est" data-w="${e}" style="display:block;font-size:10px;color:#888;line-height:1.3"></span></span></label>`).join('');
   prodDispatchEst();
 }
 function updateSelectedInfo(){
@@ -4548,7 +4560,7 @@ function renderWorkerProgress(){
   const box=(id,k,date,compact)=>{
     const el=document.getElementById(id);if(!el)return;
     const open=wpOpen(k);let body='';
-    if(open){try{let rows=buildWorkerProgress(date);const fw=!compact&&document.getElementById('daily-worker')?.value;if(fw)rows=rows.filter(r=>r.w===fw);body=wpHtml(rows,date,compact);}catch(e){console.warn('員工進度',e);body='<div style="color:#C62828">顯示失敗</div>';}}
+    if(open){try{let rows=buildWorkerProgress(date);const fw=!compact&&document.getElementById('daily-worker')?.value;if(fw)rows=rows.filter(r=>r.w===fw);if(!compact)rows=rows.filter(r=>kfOk('daily',r.w));body=wpHtml(rows,date,compact);}catch(e){console.warn('員工進度',e);body='<div style="color:#C62828">顯示失敗</div>';}}
     el.innerHTML=`<div class="card" style="padding:0.6rem 1rem;margin:0;border-left:4px solid #1565C0">
       <div style="display:flex;align-items:center;gap:8px;cursor:pointer;user-select:none" onclick="wpToggle('${k}')">
         <span style="color:#888;width:12px">${open?'▼':'▶'}</span><b style="font-size:14px">👥 ${compact?'今日員工進度':'員工進度'}</b>
@@ -4773,6 +4785,7 @@ function buildPrepList(date,worker,kw){
   const allDay=window.DB.dispatches.filter(d=>dispWorkDate(d)===date);
   let ds=allDay;
   if(worker)ds=ds.filter(d=>d.worker===worker);
+  ds=ds.filter(d=>kfOk('daily',d.worker));
   if(kw)ds=ds.filter(d=>matchDispatch(d,kw));
   const byOrder={};
   ds.forEach(d=>{(byOrder[d.orderId]=byOrder[d.orderId]||[]).push(d);});
@@ -4881,6 +4894,7 @@ function renderDoneList(date,worker,kw){
   if(wk&&!rsEnsure('disp',wk.from,wk.to,()=>renderDoneList(date,worker,kw))){el.innerHTML='<div style="color:#888;padding:0.75rem 0">⏳ 載入中...</div>';return;}
   let ds=window.DB.dispatches.filter(d=>{const r=dispReportDate(d);return wk?(r&&r>=wk.from&&r<=wk.to):r===date;});
   if(worker)ds=ds.filter(d=>d.worker===worker);
+  ds=ds.filter(d=>kfOk('daily',d.worker));
   if(kw)ds=ds.filter(d=>matchDispatch(d,kw));
   const groups={};
   ds.forEach(d=>{
@@ -5565,6 +5579,46 @@ function renderSD(){
         <button class="btn btn-sm" onclick="sdShow('${t}')">連結／QR code</button>
         <button class="btn btn-sm" style="color:#C62828" onclick="sdDel('${t}')">刪除</button></span></div>`).join('');
 }
+// ══ 組長設定（2026/12）：system/teamLeads.byName[組長]={scope:'temp'|'list',members:[]} ══
+window.LEADS={byName:{}};
+db.collection('system').doc('teamLeads').onSnapshot(s=>{LEADS.byName=(s.exists&&s.data().byName)||{};renderLeads();},()=>{});
+function renderLeads(){
+  const el=document.getElementById('lead-list');if(!el)return;
+  const L=Object.entries(LEADS.byName);
+  if(!L.length){el.innerHTML='<div style="color:#aaa;font-size:13px">還沒有設定組長</div>';return;}
+  el.innerHTML=L.map(([n,x])=>`<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:6px 0;border-top:1px solid #f0f0f0;font-size:13px">
+      <b>${dueEsc(n)}</b><span style="color:#555">${x.scope==='list'?`管：${(x.members||[]).map(dueEsc).join('、')||'（沒有組員）'}`:'管：全部臨時工'}</span>
+      <span style="margin-left:auto;display:flex;gap:6px"><button class="btn btn-sm" onclick="leadEdit('${dueEsc(n)}')">修改</button>
+      <button class="btn btn-sm" style="color:#C62828" onclick="leadDel('${dueEsc(n)}')">移除</button></span></div>`).join('');
+}
+window.leadEdit=function(name){
+  const x=name?LEADS.byName[name]||{}:{},emps=window.DB.employees||[];
+  document.getElementById('modal-title-txt').textContent=name?'修改組長':'設定組長';
+  document.getElementById('modal-content').innerHTML=`<label>組長</label>
+    ${name?`<div style="font-weight:600;padding:6px 0">${dueEsc(name)}</div>`:`<select id="ld-name"><option value="">-- 選擇員工 --</option>${emps.filter(e=>!LEADS.byName[e]).map(e=>`<option value="${dueEsc(e)}">${dueEsc(e)}${empIsTemp(e)?'（臨時工）':''}</option>`).join('')}</select>`}
+    <label style="margin-top:10px">管哪些人</label>
+    <label style="display:flex;gap:6px;align-items:center;font-weight:400;margin:4px 0;cursor:pointer"><input type="radio" name="ld-scope" value="temp" style="width:auto;margin:0" ${x.scope!=='list'?'checked':''} onchange="document.getElementById('ld-mem').style.display='none'"> 全部臨時工（員工薪資資料勾「臨時」的人，之後新增的臨時工也自動算進來）</label>
+    <label style="display:flex;gap:6px;align-items:center;font-weight:400;margin:4px 0;cursor:pointer"><input type="radio" name="ld-scope" value="list" style="width:auto;margin:0" ${x.scope==='list'?'checked':''} onchange="document.getElementById('ld-mem').style.display='grid'"> 指定組員</label>
+    <div id="ld-mem" style="display:${x.scope==='list'?'grid':'none'};grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:4px;margin:6px 0;max-height:220px;overflow:auto">
+      ${emps.map(e=>`<label style="display:flex;gap:4px;align-items:center;font-weight:400;margin:0;font-size:13px;cursor:pointer"><input type="checkbox" class="ld-m" value="${dueEsc(e)}" style="width:auto;margin:0" ${(x.members||[]).includes(e)?'checked':''}>${dueEsc(e)}${empIsTemp(e)?'<span style="color:#6A1B9A;font-size:11px">臨</span>':''}</label>`).join('')}</div>
+    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:10px"><button class="btn btn-sm" onclick="closeModal()">取消</button><button class="btn btn-primary btn-sm" onclick="leadSave(${name?`'${dueEsc(name)}'`:''})">儲存</button></div>`;
+  document.getElementById('dispatch-modal').style.display='flex';
+};
+window.leadSave=async function(name){
+  name=name||document.getElementById('ld-name')?.value;if(!name)return alert('請選擇組長');
+  const scope=(document.querySelector('input[name="ld-scope"]:checked')||{}).value||'temp';
+  const members=scope==='list'?[...document.querySelectorAll('.ld-m:checked')].map(c=>c.value).filter(w=>w!==name):[];
+  if(scope==='list'&&!members.length)return alert('請勾選組員');
+  try{await db.collection('system').doc('teamLeads').set({byName:{[name]:{scope,members,updatedAt:new Date().toISOString()}}},{merge:true});}
+  catch(e){return toast('儲存失敗，請重試');}
+  if(scope==='list'){LEADS.byName[name]={scope,members};}else LEADS.byName[name]={scope:'temp',members:[]};
+  closeModal();renderLeads();toast(`已設定組長：${name}`);
+};
+window.leadDel=async function(name){
+  if(!confirm(`移除組長「${name}」？他的手機就不會再看到「組員」分頁。`))return;
+  try{await db.collection('system').doc('teamLeads').update({['byName.'+name]:firebase.firestore.FieldValue.delete()});}catch(e){return toast('移除失敗，請重試');}
+  delete LEADS.byName[name];renderLeads();toast('已移除');
+};
 window.sdAdd=async function(){
   const name=(prompt('這支共用手機的名稱（例如：現場 iPhone、包裝區平板）：')||'').trim();if(!name)return;
   const a=new Uint8Array(6);crypto.getRandomValues(a);const t=[...a].map(x=>x.toString(36).padStart(2,'0')).join('').slice(0,10);
@@ -5861,6 +5915,7 @@ function renderCheckins(){
     if(from)list=list.filter(c=>c.date>=from);
     if(to)list=list.filter(c=>c.date<=to);
     if(workerFilter)list=list.filter(c=>c.worker===workerFilter);
+    list=list.filter(c=>kfOk('ci',c.worker));
   }else{
     workerFilter=document.getElementById('ci-worker-w').value;
     if(!workerFilter){
@@ -5985,6 +6040,7 @@ window.calcSalary=function(){
   window.DB.dispatches.forEach(d=>{
     const dt=dispWorkDate(d);if(dt<from||dt>to)return;
     if(filterWorker&&d.worker!==filterWorker)return;
+    if(!kfOk('sal',d.worker))return;
     if(kw&&!matchDispatch(d,kw))return;
     if(!(d.doneQty>0))return;
     rows.push(d);
@@ -6281,9 +6337,26 @@ window.printSalary=function(){
 // ══ 員工薪資資料（system/employeeInfo，新文件，不動員工名單） ══
 // {byName:{員工姓名:{hireDate:'YYYY-MM-DD', items:[{label,amount}]}}}
 window.EMPINFO={byName:{},ready:false};
+// ══ 全部／正職／臨時工 篩選（2026/12）：各頁面各自記住選擇；臨時工＝員工薪資資料勾「臨時」的人 ══
+function empIsTemp(w){return!!(EMPINFO.byName[w]&&EMPINFO.byName[w].temp);}
+function kfGet(k){try{return localStorage.getItem('kf-'+k)||'all';}catch(e){return'all';}}
+function kfOk(k,w){const v=kfGet(k);return v==='all'||(v==='temp')===empIsTemp(w);}
+function kfRender(){
+  document.querySelectorAll('.kf').forEach(el=>{const k=el.dataset.k,v=kfGet(k);
+    el.innerHTML=`<span style="display:inline-flex;border:1px solid #CFD8DC;border-radius:8px;overflow:hidden;font-size:12px;vertical-align:middle">${[['all','全部'],['reg','正職'],['temp','臨時工']].map(([x,t])=>
+      `<button type="button" onclick="kfSet('${k}','${x}')" style="border:none;padding:4px 10px;cursor:pointer;font-family:inherit;font-size:12px;${v===x?'background:#185FA5;color:#fff;font-weight:600':'background:#fff;color:#555'}">${t}</button>`).join('')}</span>`;});
+}
+window.kfSet=function(k,v){
+  try{localStorage.setItem('kf-'+k,v);}catch(e){}
+  kfRender();
+  const el=document.querySelector(`.kf[data-k="${k}"]`);if(el&&el.dataset.cb){try{new Function(el.dataset.cb)();}catch(e){console.warn(e);}}
+};
+document.addEventListener('DOMContentLoaded',kfRender);setTimeout(kfRender,0);
 const _empInfoCbs=new Set();
 db.collection('system').doc('employeeInfo').onSnapshot(s=>{
   EMPINFO.byName=s.exists?(s.data().byName||{}):{};EMPINFO.ready=true;
+  // 臨時工名單到了 → 有選「正職／臨時工」的頁面重新篩選
+  try{if(['disp','daily','ci','sal'].some(k=>kfGet(k)!=='all')){renderDispatchWorkers();const pg=[...document.querySelectorAll('.page.active')].map(x=>x.id)[0];if(pg==='pg-daily')renderDailyReport();if(pg==='pg-checkin')renderCheckins();}}catch(e){}
   _empInfoCbs.forEach(f=>{try{f();}catch(e){console.error(e);}});
   renderEmpInfo();
 },e=>console.warn('employeeInfo',e));
@@ -6564,7 +6637,7 @@ async function renderSalaryMaterials(from,to,filterWorker,salaryMap){
   const draw=()=>{
     const mat=MAT.summarize(recs,from,to);
     const workers=[...new Set([...Object.keys(salaryMap),...Object.keys(mat)])]
-      .filter(w=>!filterWorker||w===filterWorker).sort((a,b)=>window.DB.employees.indexOf(a)-window.DB.employees.indexOf(b));
+      .filter(w=>(!filterWorker||w===filterWorker)&&kfOk('sal',w)).sort((a,b)=>window.DB.employees.indexOf(a)-window.DB.employees.indexOf(b));
     const rows=workers.map(w=>({w,sal:Math.round((salaryMap[w]&&salaryMap[w].salary)||0),mat:Math.round(mat[w]||0)}));
     window._salaryMatTSV=rows.map(r=>[r.w,r.sal,r.mat?-r.mat:0].join('\t')).join('\n');
     const lockMonth=from.slice(0,7);
@@ -7661,6 +7734,7 @@ function renderConfirmReports(){
   const pending=window.DB.dispatches.filter(d=>
     ((d.doneQty||0)+(d.defectQty||0)+(d.shortageQty||0))>0&&
     (!d.adminConfirmed||d.adjustStatus==='待確認')&&d.adjustStatus!=='已拒絕' // 已拒絕：等員工重新填寫，重填後才會再出現
+    &&kfOk('daily',d.worker)
   ).sort((a,b)=>(b.lastReportAt||b.createdAt||'').localeCompare(a.lastReportAt||a.createdAt||''));
   const scanBtn=`<button class="btn btn-sm" style="font-size:11px;padding:3px 8px" onclick="scanOldUnconfirmed()">檢查舊的未確認紀錄</button>`;
   const rejected=window.DB.dispatches.filter(d=>d.adjustStatus==='已拒絕');
@@ -7897,6 +7971,7 @@ window.renderDailyReport=function(){
     return dispDate===date;
   });
   if(worker)dispatches=dispatches.filter(d=>d.worker===worker);
+  dispatches=dispatches.filter(d=>kfOk('daily',d.worker));
   if(kw)dispatches=dispatches.filter(d=>matchDispatch(d,kw));
   dispatches=dispatches.sort((a,b)=>(a.worker||'').localeCompare(b.worker||'')||(a.orderName||'').localeCompare(b.orderName||''));
 

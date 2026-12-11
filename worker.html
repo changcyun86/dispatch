@@ -198,6 +198,9 @@ body.no-price .pcol{display:none!important}
       <button class="tab-btn" id="tab-req" onclick="switchTab('req')">
         領耗材 / Lĩnh vật tư
       </button>
+      <button class="tab-btn" id="tab-lead" style="display:none" onclick="switchTab('lead')">
+        👷 組員 / Tổ viên
+      </button>
       <button class="tab-btn" id="tab-mat" style="display:none" onclick="switchTab('mat')">
         耗材發放 / Phát vật tư
       </button>
@@ -226,6 +229,8 @@ body.no-price .pcol{display:none!important}
 
     <!-- 領耗材（所有員工） -->
     <div id="panel-req" style="display:none"><div id="req-root"></div></div>
+    <!-- 組長：看組員今天的打卡與回報（只能看） -->
+    <div id="panel-lead" style="display:none"><div id="lead-root"></div></div>
 
     <!-- 耗材發放（只有耗材管理員看得到） -->
     <div id="panel-mat" style="display:none"><div id="mat-root"></div></div>
@@ -325,7 +330,10 @@ const RC=(function(){
 if(window.MAT)MAT.init(db);
 
 // 共用裝置模式：只記在這台裝置；開啟時不記住上一個登入的人
-const SHARED=(()=>{try{return localStorage.getItem('shared-device')==='1';}catch(e){return false;}})();
+// 共用裝置：用管理端登記的專用連結（worker.html?sd=代碼）開啟 → 一定是共用模式（手機瀏覽資料被清掉也會自動恢復）
+const SD_TOKEN=(()=>{try{return new URLSearchParams(location.search).get('sd')||'';}catch(e){return'';}})();
+if(SD_TOKEN){try{localStorage.setItem('shared-device','1');localStorage.setItem('shared-token',SD_TOKEN);}catch(e){}}
+const SHARED=!!SD_TOKEN||(()=>{try{return localStorage.getItem('shared-device')==='1';}catch(e){return false;}})();
 const SHARED_PW='0423';
 let currentWorker=SHARED?null:(localStorage.getItem('worker_name')||null);
 RC.start(db,currentWorker?'員工 '+currentWorker:'員工端（未登入）');
@@ -855,7 +863,7 @@ function showMain(name){
 window.logoutWorker=function(){
   try{_outRemHide();}catch(e){}
   if(SHARED){sharedClearCache(currentWorker);sharedHide();clearInterval(_shCd);}
-  stopScope();unmountMat();unmountReq();if(currentTab==='mat'||currentTab==='req')switchTab('pending');
+  stopScope();unmountMat();unmountReq();unmountLead();if(currentTab==='mat'||currentTab==='req'||currentTab==='lead')switchTab('pending');
   currentWorker=null;localStorage.removeItem('worker_name');renderAnnouncements();window._untilList=[];window._startList=[];untilCheck();
   document.getElementById('main-screen').style.display='none';
   document.getElementById('select-screen').style.display='flex';
@@ -868,13 +876,23 @@ window.logoutWorker=function(){
 const SHARED_IDLE=60e3;
 let _shLast=Date.now(),_shTimer=null;
 ['pointerdown','keydown','input','touchstart','scroll'].forEach(ev=>document.addEventListener(ev,()=>{_shLast=Date.now();},{passive:true,capture:true}));
+// 檢查專用連結還有沒有登記（管理端刪除 → 回到一般模式）；有登記就記下最後使用時間
+if(SHARED){
+  const tk=SD_TOKEN||(()=>{try{return localStorage.getItem('shared-token')||'';}catch(e){return'';}})();
+  if(tk)db.collection('system').doc('sharedDevices').get().then(s=>{
+    const b=(s.exists&&s.data().byToken)||{};
+    if(!b[tk]){try{localStorage.removeItem('shared-device');localStorage.removeItem('shared-token');}catch(e){}
+      if(SD_TOKEN){alert('這個共用裝置連結已被管理員刪除，改為一般模式。');location.replace(location.pathname);}else location.reload();return;}
+    db.collection('system').doc('sharedDevices').update({['byToken.'+tk+'.lastSeen']:new Date().toISOString()}).catch(()=>{});
+  }).catch(()=>{});
+}
 window.sharedToggle=function(){
   const pw=prompt(SHARED?'關閉共用裝置模式：請輸入管理密碼':'開啟共用裝置模式（現場公司手機／平板用）：請輸入管理密碼');
   if(pw===null)return;
   if(pw!==SHARED_PW)return alert('密碼錯誤');
-  try{if(SHARED)localStorage.removeItem('shared-device');else{localStorage.setItem('shared-device','1');localStorage.removeItem('worker_name');}}catch(e){}
+  try{if(SHARED){localStorage.removeItem('shared-device');localStorage.removeItem('shared-token');}else{localStorage.setItem('shared-device','1');localStorage.removeItem('worker_name');}}catch(e){}
   alert(SHARED?'已關閉共用裝置模式':'已開啟共用裝置模式（只影響這台裝置）');
-  location.reload();
+  if(SHARED&&SD_TOKEN)location.replace(location.pathname);else location.reload(); // 專用連結開的要去掉 ?sd，不然會再開啟
 };
 function sharedClearCache(name){
   if(!name)return;
@@ -1306,6 +1324,65 @@ window.switchTab=function(tab){
   if(tab==='history')renderHistory();
   if(tab==='pending'){try{renderWorkerMain();}catch(e){}} // 切回待辦時重畫（在別的分頁期間資料可能變了，例如重填了被退回的回報）
   if(tab==='mat')mountMat();
+  document.getElementById('panel-lead').style.display=tab==='lead'?'block':'none';
+  document.getElementById('tab-lead').classList[tab==='lead'?'add':'remove']('active');
+  if(tab==='lead')mountLead();else unmountLead();
+}
+// ══ 組長（2026/12）══════════════════════════════════════════════════
+// 管理端設定 system/teamLeads.byName[組長]={scope:'temp'（全部臨時工）|'list',members:[...]}；組長多一個「組員」分頁，只能看
+window._leads={};
+db.collection('system').doc('teamLeads').onSnapshot(s=>{window._leads=(s.exists&&s.data().byName)||{};updateLeadTab();},()=>{});
+function leadMembers(){
+  const L=currentWorker&&window._leads[currentWorker];if(!L)return null;
+  const all=(employees&&employees.length?employees:[]);
+  const ms=L.scope==='list'?(L.members||[]):all.filter(w=>window._tempNames&&window._tempNames.has(w));
+  return ms.filter(w=>w!==currentWorker);
+}
+function updateLeadTab(){
+  const on=!!leadMembers();
+  const b=document.getElementById('tab-lead');if(b)b.style.display=on?'':'none';
+  if(!on&&currentTab==='lead')switchTab('pending');
+  if(on&&currentTab==='lead')renderLead();
+}
+let _leadSub=null,_leadCI=[],_leadDS=[];
+function mountLead(){
+  if(_leadSub||!leadMembers())return;
+  const today=toTW(new Date().toISOString(),false);
+  document.getElementById('lead-root').innerHTML='<div style="text-align:center;color:#888;padding:1.5rem">載入中... / Đang tải...</div>';
+  const u1=db.collection('checkins').where('date','==',today).onSnapshot(s=>{_leadCI=s.docs.map(d=>({id:d.id,...d.data()}));renderLead();},()=>{});
+  const u2=db.collection('dispatches').where('effectiveDate','==',today).onSnapshot(s=>{_leadDS=s.docs.map(d=>({id:d.id,...d.data()}));renderLead();},()=>{});
+  _leadSub=()=>{u1();u2();};
+}
+function unmountLead(){if(_leadSub){_leadSub();_leadSub=null;}}
+function renderLead(){
+  const root=document.getElementById('lead-root');if(!root||currentTab!=='lead')return;
+  const ms=leadMembers()||[];
+  const esc=t=>String(t??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+  const rep=d=>(d.doneQty||0)+(d.defectQty||0)+(d.shortageQty||0);
+  const rows=ms.map(w=>{
+    const c=_leadCI.find(x=>x.worker===w)||{};
+    const ds=_leadDS.filter(d=>d.worker===w).sort((a,b)=>(a.createdAt||'').localeCompare(b.createdAt||''));
+    const leave=c.leave&&c.status!=='拒絕';
+    const unrep=ds.filter(d=>!rep(d)&&!d.groupReportedAt).length;
+    return{w,c,ds,leave,unrep,noIn:!c.inTime&&!leave};
+  });
+  const nNoIn=rows.filter(r=>r.noIn&&r.ds.length).length,nUn=rows.filter(r=>r.unrep).length;
+  const ciTxt=r=>r.leave?`<span style="color:#6A1B9A">📋 ${esc(r.c.leaveType||'請假')} / Nghỉ</span>`
+    :!r.c.inTime?`<span style="color:#C62828;font-weight:700">⚠ 還沒打上班卡 / Chưa vào ca</span>`
+    :`<span style="color:#2E7D32">上班 ${esc(r.c.inTime)}</span>${r.c.outTime?`　<span style="color:#555">下班 ${esc(r.c.outTime)}</span>`:'　<span style="color:#E65100">還沒下班 / Chưa ra ca</span>'}`;
+  root.innerHTML=`<div class="card" style="padding:10px 12px;font-size:13px;color:#555">
+      今天 ${toTW(new Date().toISOString(),false).slice(5).replace('-','/')}　組員 ${ms.length} 人
+      ${nNoIn?`　<b style="color:#C62828">${nNoIn} 人還沒打卡</b>`:''}${nUn?`　<b style="color:#C62828">${nUn} 人有工單沒回報</b>`:''}
+      <div style="font-size:12px;color:#888;margin-top:2px">只能查看；請提醒本人自己打卡、回報 / Chỉ xem, hãy nhắc tổ viên tự chấm công và báo số lượng</div></div>`+
+    (rows.length?rows.map(r=>`<div class="card" style="padding:10px 12px;${r.noIn&&r.ds.length||r.unrep?'border-left:4px solid #E53935':''}">
+      <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;align-items:baseline"><b style="font-size:16px">${esc(r.w)}</b><span style="font-size:13px">${ciTxt(r)}</span></div>
+      ${r.ds.length?r.ds.map(d=>{const q=rep(d);return`<div style="display:flex;justify-content:space-between;gap:8px;font-size:14px;padding:5px 0;border-top:1px dashed #eee">
+          <span>${esc(d.orderName||'')} <span style="color:#888;font-size:12px">${esc(d.orderSpec||'')}</span></span>
+          ${q||d.groupReportedAt?`<span style="color:#2E7D32;white-space:nowrap">已回報 ${d.doneQty||0}${d.defectQty?` <span style="color:#C62828">不良 ${d.defectQty}</span>`:''}${d.shortageQty?` <span style="color:#E65100">不足 ${d.shortageQty}</span>`:''}</span>`
+            :`<span style="color:#C62828;font-weight:700;white-space:nowrap">未回報 / Chưa báo</span>`}</div>`;}).join('')
+        :'<div style="font-size:13px;color:#aaa;padding-top:4px">今天沒有派工 / Hôm nay không có việc</div>'}
+      ${r.c.outNoReport?`<div style="margin-top:6px;background:#FFF3E0;border-radius:6px;padding:6px 8px;font-size:13px;color:#E65100">📝 下班沒回報的原因 / Lý do chưa báo：<b>${esc(r.c.outNoReport.reason)}</b></div>`:''}</div>`).join('')
+    :'<div style="color:#aaa;text-align:center;padding:1.5rem">沒有組員</div>');
 }
 // ── 耗材發放（耗材管理員專用） ──
 let _matUI=null;
@@ -1790,6 +1867,7 @@ function _getOrderRemainBase(o, excludeDispatchId){
 function renderWorkerMain(){
   if(!currentWorker)return;
   applyPriceVis();
+  try{updateLeadTab();}catch(e){}
   // 下班未打卡提示
   const missOut=getYesterdayMissingOut();
   const missOutBanner=document.getElementById('miss-out-banner');
