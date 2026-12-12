@@ -242,6 +242,7 @@ body.no-price .pcol{display:none!important}
         <button class="btn btn-sm" id="hp-prev2" onclick="setHistoryPeriod(-2,this)">上上月</button>
       </div>
       <div id="history-period-label" style="font-size:12px;color:#185FA5;margin-bottom:8px"></div>
+      <div id="history-extras"></div>
       <div id="history-list"></div>
     </div>
 
@@ -408,7 +409,7 @@ window._tempNames=new Set();
 db.collection('system').doc('employeeInfo').onSnapshot(s=>{const b=(s.exists&&s.data().byName)||{};window._tempNames=new Set(Object.keys(b).filter(k=>b[k]&&b[k].temp));applyPriceVis();},()=>{});
 // 管理員設定臨時工看不到單價 → body 加 no-price，所有 .pcol（單價、工資）隱藏
 function applyPriceVis(){try{document.body.classList.toggle('no-price',!!(window._tempHidePrice&&currentWorker&&window._tempNames&&window._tempNames.has(currentWorker)));}catch(e){}}
-db.collection('system').doc('workerFlow').onSnapshot(s=>{window._tempHidePrice=!!(s.exists&&s.data().tempHidePrice);applyPriceVis();const v=!(s.exists&&s.data().oneByOne===false);if(v!==window._oneByOne){window._oneByOne=v;try{if(currentWorker)renderWorkerMain();}catch(e){}}},()=>{});
+db.collection('system').doc('workerFlow').onSnapshot(s=>{window._tempHidePrice=!!(s.exists&&s.data().tempHidePrice);window._exNames=(s.exists&&s.data().extraNames)||{};applyPriceVis();const v=!(s.exists&&s.data().oneByOne===false);if(v!==window._oneByOne){window._oneByOne=v;try{if(currentWorker)renderWorkerMain();}catch(e){}}},()=>{});
 function annEsc(t){return String(t||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
 function myAnnouncements(){
   if(!currentWorker)return[];
@@ -463,7 +464,7 @@ db.collection('system').doc('employees').onSnapshot(snap=>{employees=snap.exists
 // 相關訂單的資料尚未從伺服器確認前，禁止回報/調整，避免用不完整的資料寫回訂單。
 const SCOPE_CHUNK=30; // Firestore 'in' 查詢上限
 let _scopeWorker=null;
-let _unsubOwn=null,_unsubCI=null;
+let _unsubOwn=null,_unsubCI=null,_unsubEx=null;window._myExtras=[];
 let _ownDocs=[];               // 自己的派工
 let _relChunks=[];             // {ids:[], unsub, docs:[], ready:false}（同訂單所有人的派工）
 let _ordChunks=[];             // {ids:[], unsub, docs:[], ready:false}（相關訂單）
@@ -564,7 +565,7 @@ function scopeReadyFor(d){
 }
 const SCOPE_WAIT_MSG='資料同步中，請稍候再試 / Đang đồng bộ, vui lòng thử lại';
 function stopScope(){
-  _unsubOwn&&_unsubOwn();_unsubCI&&_unsubCI();_unsubOwn=_unsubCI=null;
+  _unsubOwn&&_unsubOwn();_unsubCI&&_unsubCI();_unsubOwn=_unsubCI=null;_unsubEx&&_unsubEx();_unsubEx=null;window._myExtras=[];
   for(const c of _relChunks)c.unsub&&c.unsub();
   for(const c of _ordChunks)c.unsub&&c.unsub();
   _relChunks=[];_ordChunks=[];_ownDocs=[];_ciReady=false;_scopeWorker=null;
@@ -704,6 +705,12 @@ function startScope(name){
     db.collection('dispatches').where('worker','==',name).where('createdAt','>=',ownFromISO),
     db.collection('dispatches').where('worker','==',name),
     ownHandler,()=>_scopeWorker===name,u=>{_unsubOwn=u;});
+  // 自己的「另外加做」回報（筆數很少，讀全部）
+  _unsubEx=db.collection('extras').where('worker','==',name).onSnapshot(s=>{
+    if(_scopeWorker!==name)return;
+    window._myExtras=s.docs.map(d=>({id:d.id,...d.data()}));
+    if(currentWorker){try{renderWorkerMain();}catch(e){}try{if(currentTab==='history')renderHistory();}catch(e){}}
+  },e=>console.warn('extras',e));
   // 自己的打卡與請假：只讀上上月 1 日以後（含之後的請假申請）
   // 需要 Firebase 複合索引（checkins：worker + date）；索引尚未建立時自動改讀全部
   const ciFrom=_addDays(_twToday(),-CI_DAYS);
@@ -1459,7 +1466,8 @@ window.setHistoryPeriod=function(offset,btn){
   renderHistory();
 }
 
-function renderHistory(){
+function renderHistory(){_renderHistoryCore();try{renderExtrasHist();}catch(e){console.warn(e);}}
+function _renderHistoryCore(){
   if(!currentWorker)return;
   if(!hasTodayAccess()){
     const hist=document.getElementById('wm-history');
@@ -1917,7 +1925,7 @@ function renderWorkerMain(){
     const refOrderId=d.orderId;
     // 分工：不同工序是不同的工作，各自看最新一批
     const allForOrder=dispatches.filter(x=>
-      x.worker===d.worker&&dStep(x)===dStep(d)&&(x.orderId===refOrderId||(x.mergedOrderIds&&x.mergedOrderIds.includes(refOrderId)))
+      !x.fromExtra&&x.worker===d.worker&&dStep(x)===dStep(d)&&(x.orderId===refOrderId||(x.mergedOrderIds&&x.mergedOrderIds.includes(refOrderId)))
     );
     // 找最新的 batchId：還沒生效的預派不算；依「生效日期，再比建立時間」排序
     // （晚上預派明天的工作時，今天的卡片今晚仍可回報，明天才換成預派的那一批）
@@ -2162,6 +2170,7 @@ function renderWorkerMain(){
           <button class="btn btn-primary" style="width:100%;margin-top:10px;padding:12px;font-size:14px" onclick="submitRpt('${d.id}')">
             回報完工 / Báo cáo hoàn thành
           </button>
+          ${extraBtnHtml([d])}
         </div>`;
       }else{
         // 同品名合併群組：一張卡片、填總數，系統依接單日期分配回各訂單
@@ -2207,6 +2216,7 @@ function renderWorkerMain(){
             onclick="submitGroupRpt('${list.map(d=>d.id).join(',')}'.split(','),'${gid}')">
             回報完工 / Báo cáo hoàn thành
           </button>
+          ${extraBtnHtml(list)}
         </div>`;
       }
     }).join('');
@@ -2932,6 +2942,7 @@ window.renderQuick=function(){
     <div style="font-size:12px;color:#888;text-align:right;margin-bottom:4px">本次回報總數：<span id="q-t" style="font-weight:600;color:#185FA5;font-size:18px">0</span></div>
     <div id="q-e" class="err-box"></div>
     <button class="btn btn-primary" style="width:100%;margin-top:10px;padding:12px;font-size:15px" onclick="quickSubmit()">回報完工 / Báo cáo hoàn thành</button>
+    ${extraBtnHtml(g?(card.dataset.ids||'').split(',').map(id=>dispatches.find(x=>String(x.id)===id)).filter(Boolean):[dispatches.find(x=>String(x.id)===inp.id.slice(3))].filter(Boolean))}
   </div>`;
   if(old&&old.some(v=>v!=='0'&&v!=='')){['q-d','q-f','q-s'].forEach((q,i)=>document.getElementById(q).value=old[i]);quickSync();}
   else quickPull();
@@ -2965,6 +2976,82 @@ window.quickGo=function(){
 };
 document.addEventListener('input',e=>{const id=e.target&&e.target.id||'';if(/^(r|g)[dfs]-/.test(id))quickPull();});
 (function(){const w=document.getElementById('wm-tasks');if(w&&window.MutationObserver)new MutationObserver(()=>renderQuick()).observe(w,{childList:true});})();
+// ══ 另外加做：員工回報派工以外多做的工作（名稱＋數量）；單價與算法由管理端決定 ══
+// 資料存在 extras（不是派工），所以不影響訂單進度；管理端選「算這張單的完工」才會轉成一筆派工回報
+const exEsc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function exKey(d){return`${d.orderName||''}||${d.orderSpec||''}`;}
+function extraBtnHtml(list){
+  const d=list&&list[0];if(!d)return'';
+  const ids=new Set(list.map(x=>String(x.id)));
+  const today=toTW(new Date().toISOString(),false);
+  const mine=(window._myExtras||[]).filter(x=>ids.has(String(x.dispId))&&x.date===today&&x.status!=='rejected');
+  const st={pending:'待管理員確認 / Chờ xác nhận',extra:'已確認 / Đã xác nhận',done:'已確認 / Đã xác nhận'};
+  return`${mine.length?`<div style="margin-top:8px;font-size:12px;color:#3C3489;background:#EEEDFE;border-radius:8px;padding:6px 10px">${mine.map(x=>`＋ ${exEsc(x.name)} ${x.qty} 支　<span style="color:#7F77DD">${st[x.status]||''}</span>`).join('<br>')}</div>`:''}
+    <div style="text-align:center;margin-top:10px"><span style="color:#534AB7;font-size:13px;cursor:pointer;padding:6px" onclick="exOpen('${exEsc(d.id)}')">＋ 另外加做別的 / Làm thêm việc khác</span></div>`;
+}
+window.exOpen=function(id){
+  const d=dispatches.find(x=>String(x.id)===String(id));if(!d)return;
+  let el=document.getElementById('ex-sheet');
+  if(!el){el=document.createElement('div');el.id='ex-sheet';document.body.appendChild(el);}
+  const names=(window._exNames||{})[exKey(d)]||[];
+  el._id=String(d.id);
+  el.innerHTML=`<div style="position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:9000;display:flex;align-items:flex-end;justify-content:center" onclick="if(event.target===this)exClose()">
+    <div style="background:#fff;width:100%;max-width:520px;border-radius:16px 16px 0 0;padding:16px 16px 24px;box-sizing:border-box">
+      <div style="font-size:16px;font-weight:700;color:#3C3489">＋ 另外加做 / Làm thêm</div>
+      <div style="font-size:13px;color:#666;margin:2px 0 10px">${exEsc(d.orderName)}${d.orderSpec?' '+exEsc(d.orderSpec):''}</div>
+      <div style="font-size:14px;font-weight:600">做了什麼？/ Làm gì?</div>
+      ${names.length?`<div style="display:flex;flex-wrap:wrap;gap:6px;margin:6px 0">${names.map(n=>`<span onclick="document.getElementById('ex-name').value=this.textContent;exErr('')" style="border:1px solid #AFA9EC;background:#EEEDFE;color:#3C3489;border-radius:14px;padding:4px 12px;font-size:14px;cursor:pointer">${exEsc(n)}</span>`).join('')}</div>`:''}
+      <input type="text" id="ex-name" maxlength="30" placeholder="例：打磨 / Ví dụ: mài" oninput="exErr('')" style="width:100%;box-sizing:border-box;height:44px;font-size:16px;margin-top:4px">
+      <div style="font-size:14px;font-weight:600;margin-top:12px">做了幾支？/ Số lượng?</div>
+      <input type="number" id="ex-qty" min="1" inputmode="numeric" oninput="exErr('')" style="width:100%;box-sizing:border-box;height:52px;font-size:24px;text-align:center;margin-top:4px">
+      <div style="font-size:12px;color:#888;margin-top:8px">單價由管理員決定，確認後才算薪資<br>Đơn giá do quản lý quyết định, xác nhận xong mới tính lương</div>
+      <div id="ex-err" style="color:#C62828;font-size:13px;margin-top:6px"></div>
+      <div style="display:flex;gap:8px;margin-top:10px">
+        <button class="btn" style="flex:1;padding:12px;background:#534AB7;color:#fff;border:none;font-size:15px" id="ex-go" onclick="exSubmit()">送出 / Gửi</button>
+        <button class="btn" style="padding:12px 16px" onclick="exClose()">取消 / Hủy</button>
+      </div>
+    </div></div>`;
+};
+window.exClose=function(){const el=document.getElementById('ex-sheet');if(el)el.innerHTML='';};
+window.exErr=function(m){const e=document.getElementById('ex-err');if(e)e.textContent=m;};
+let _exBusy=false;
+window.exSubmit=async function(){
+  const el=document.getElementById('ex-sheet');if(!el||_exBusy)return;
+  const d=dispatches.find(x=>String(x.id)===el._id);if(!d){exErr('找不到這張工單，請重新整理 / Vui lòng làm mới');return;}
+  const name=(document.getElementById('ex-name').value||'').trim();
+  const qty=parseInt(document.getElementById('ex-qty').value,10);
+  if(!name){exErr('請填寫做了什麼 / Vui lòng nhập việc đã làm');return;}
+  if(!(qty>0)){exErr('請填寫數量 / Vui lòng nhập số lượng');return;}
+  _exBusy=true;const b=document.getElementById('ex-go');if(b)b.disabled=true;
+  const now=new Date().toISOString(),date=toTW(now,false);
+  const id=`EX-${currentWorker}-${Date.now()}`;
+  const doc={worker:currentWorker,dispId:String(d.id),orderId:d.orderId??'',orderNo:d.orderNo||'',orderName:d.orderName||'',orderSpec:d.orderSpec||'',
+    name,qty,date,at:now,status:'pending'};
+  if(dStep(d))Object.assign(doc,{step:d.step,stepCount:d.stepCount||0,stepName:d.stepName||''});
+  try{await db.collection('extras').doc(id).set(doc);}
+  catch(e){_exBusy=false;if(b)b.disabled=false;exErr('送出失敗，請再試一次 / Gửi thất bại, thử lại');return;}
+  _exBusy=false;
+  window._myExtras=[...(window._myExtras||[]).filter(x=>x.id!==id),{id,...doc}];
+  exClose();toast('已送出，等管理員確認 / Đã gửi, chờ xác nhận');
+  autoClockOut(); // 算今天有回報（代訂飲料）
+  try{renderWorkerMain();}catch(e){}
+};
+// 加工記錄：這個週期的另外加做
+function renderExtrasHist(){
+  const box=document.getElementById('history-extras');if(!box)return;
+  if(!currentWorker||!hasTodayAccess()){box.innerHTML='';return;}
+  const{from,to}=getPayPeriod(historyOffset);
+  const list=(window._myExtras||[]).filter(x=>x.date>=from&&x.date<=to).sort((a,b)=>(b.at||'').localeCompare(a.at||''));
+  if(!list.length){box.innerHTML='';return;}
+  const st={pending:['待確認 / Chờ xác nhận','#E65100','#FFF3E0'],extra:['已確認 / Đã xác nhận','#2E7D32','#E8F5E9'],done:['已計入完工 / Tính vào hoàn thành','#2E7D32','#E8F5E9'],rejected:['已退回 / Bị trả lại','#C62828','#FFEBEE']};
+  const earn=list.filter(x=>x.status==='extra').reduce((a,x)=>a+(x.qty||0)*(x.price||0),0);
+  box.innerHTML=`<div class="card" style="border:1.5px solid #AFA9EC;padding:0.75rem 0.875rem;margin-bottom:10px">
+    <div style="display:flex;justify-content:space-between;align-items:baseline"><b style="color:#3C3489">＋ 另外加做 / Làm thêm</b><span class="pcol" style="font-size:12px;color:#2E7D32">已確認 $${Math.round(earn)}</span></div>
+    ${list.map(x=>{const s=st[x.status]||st.pending;return`<div style="border-top:1px dashed #ddd;padding:6px 0;font-size:13px">
+      <div style="display:flex;justify-content:space-between;gap:6px"><span>${exEsc(x.date.slice(5).replace('-','/'))}　${exEsc(x.orderName)}</span><span style="background:${s[2]};color:${s[1]};border-radius:10px;padding:0 8px;font-size:11px;white-space:nowrap">${s[0]}</span></div>
+      <div><b>${exEsc(x.name)}</b> ${x.qty} 支${x.price!=null&&x.status==='extra'?`<span class="pcol" style="color:#888">　$${x.price} × ${x.qty} = $${Math.round(x.qty*x.price)}</span>`:''}${x.status==='rejected'&&x.reason?`<span style="color:#C62828">　原因：${exEsc(x.reason)}</span>`:''}</div></div>`;}).join('')}
+  </div>`;
+}
 const _submitting=new Set();
 window.submitRpt=async function(id){
   if(_submitting.has(id))return;
