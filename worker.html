@@ -58,6 +58,14 @@ input:focus{border-color:#185FA5;box-shadow:0 0 0 3px rgba(24,95,165,0.1)}
 .checkin-status{border-radius:12px;padding:1rem;text-align:center;margin-bottom:1rem}
 .checkin-status.in{background:#E8F5E9;border:1px solid #A5D6A7}
 .checkin-status.out{background:#f7f7f7;border:1px solid #e0e0e0}
+.checkin-status.in{padding:6px 10px;margin-bottom:8px}
+#wm-stats{gap:6px;margin-bottom:8px;grid-template-columns:repeat(3,minmax(0,1fr))}
+#wm-stats .metric-label span{display:block;font-size:10px}
+#wm-stats .metric>div:last-child:not(.metric-val){white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#wm-stats .metric{padding:6px 10px;border-radius:8px}
+#wm-stats .metric-label{font-size:11px;margin-bottom:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#wm-stats br{display:none}
+#wm-stats .metric-val{font-size:18px;line-height:1.3}
 .pin-key{padding:16px;border-radius:12px;border:1px solid #e0e0e0;background:#fff;cursor:pointer;font-family:inherit;font-size:22px;font-weight:500;color:#1a1a1a;transition:all 0.1s}
 .pin-key:active{background:#E3F2FD;border-color:#185FA5;transform:scale(0.95)}
 body.no-price .pcol{display:none!important}
@@ -1031,11 +1039,11 @@ function renderCheckinStatus(){
   }else if(ci&&ci.outTime&&ci.outManual){
     // 只有員工親自按過下班才顯示已下班；回報時自動記的下班時間不顯示，照「已上班」呈現
     box.className='checkin-status in';box.style.background='';box.style.borderColor='';
-    box.innerHTML=`<div style="font-size:13px;color:#2E7D32;font-weight:600">今日已下班 / Đã ra ca</div><div style="font-size:12px;color:#666;margin-top:4px">上班 ${ci.inTime} → 下班 ${ci.outTime}</div>`;
+    box.innerHTML=`<div style="font-size:13px;color:#2E7D32;font-weight:600">今日已下班 / Đã ra ca　<span style="color:#666;font-weight:400">${ci.inTime} → ${ci.outTime}</span></div>`;
     msg.textContent='';
   }else if(ci&&ci.inTime){
     box.className='checkin-status in';box.style.background='';box.style.borderColor='';
-    box.innerHTML=`<div style="font-size:13px;color:#2E7D32;font-weight:600">✓ 已上班打卡 / Đã vào ca</div><div style="font-size:12px;color:#666;margin-top:4px">上班時間 / Giờ vào: ${ci.inTime}</div>`;
+    box.innerHTML=`<div style="font-size:13px;color:#2E7D32;font-weight:600">✓ 已上班打卡 / Đã vào ca　<span style="color:#666;font-weight:400">${ci.inTime}</span></div>`;
     msg.textContent='';
   }else if(!_ciReady){
     box.className='checkin-status out';box.style.background='';box.style.borderColor='';
@@ -1850,13 +1858,14 @@ function qtyBoxHtml(list,remain){
   const share=myShareQty(list);
   let big,sub='',bg='#E8F5E9',c='#1B5E20';
   if(share)big=`你要做 / Bạn cần làm：<b style="font-size:24px">${share}</b> 支`;
-  else if(mates){big=`${mates+1} 人一起做 / ${mates+1} người cùng làm<br>全部還有 / Còn tất cả：<b style="font-size:24px">${left}</b> 支`;bg='#FFF8E1';c='#8D6E00';
-    if(window._oneByOne!==false)sub=`⚠ 完成後請馬上回報數量，否則會影響其他人的工單顯示<br>Làm xong hãy báo cáo số lượng ngay, nếu không sẽ ảnh hưởng việc của người khác`;}
-  else big=`全部還有 / Còn tất cả：<b style="font-size:24px">${left}</b> 支`;
+  // 派工沒填數量：不顯示「全部還有」，請員工照實際做的填
+  else if(mates){big=`${mates+1} 人一起做 / ${mates+1} người cùng làm`;bg='#FFF8E1';c='#8D6E00';
+    if(window._oneByOne!==false)sub=`⚠ 做完馬上回報 / Làm xong báo cáo ngay`;}
+  else big='';
   // 分工：數量是「這一階段」的
   if(k)sub=(sub?sub+'<br>':'')+`這是第${ZH_NUM[k]||k}階段的數量 / Số lượng của giai đoạn ${k}`;
-  return`<div class="qbx" style="background:${bg};color:${c};border-radius:10px;padding:8px 12px;margin-bottom:6px;line-height:1.5">
-    <div style="font-size:15px;font-weight:700">${big}</div>${sub?`<div style="font-size:12px;font-weight:600">${sub}</div>`:''}</div>
+  return`${big||sub?`<div class="qbx" style="background:${bg};color:${c};border-radius:8px;padding:${share?'8px 12px':'5px 10px'};margin-bottom:6px;line-height:1.5">
+    ${big?`<div style="font-size:${share?15:14}px;font-weight:700">${big}</div>`:''}${sub?`<div style="font-size:11px;font-weight:600">${sub}</div>`:''}</div>`:''}
     <div style="font-size:12px;color:#888;line-height:1.6">訂單總數 / Tổng đơn：${total}　還沒做 / Còn lại：${left}　你最多可回報 / Tối đa：<b style="color:#185FA5">${remain}</b></div>`;
 }
 function myShareHtml(q){return`<div style="background:#E8F5E9;border-radius:6px;padding:2px 8px;display:inline-block;color:#1B5E20">你的派工量 / <span style="color:#558B2F">Phần của bạn</span>：<strong style="font-size:15px">${q}</strong> <span style="font-size:11px;color:#558B2F">（每人各自 / mỗi người）</span></div>`;}
@@ -2377,7 +2386,7 @@ function incompleteCardHtml(g){
     <div style="font-size:15px;font-weight:700;color:#E65100;margin-bottom:4px">⚠ 這張還沒做完 / Việc này chưa xong</div>
     <div style="font-size:16px;font-weight:600">${esc(d.groupName||d.orderName)} <span style="color:#888;font-size:13px">${esc(d.orderSpec||'')}</span></div>
     <div style="font-size:14px;margin:4px 0 8px">已回報 / Đã báo：<b>${rep}</b>${share?`　要做 / Cần làm：<b>${share}</b>`:'　（整張單還沒做完 / Đơn chưa xong）'}</div>
-    ${share?'':`<div style="font-size:13px;font-weight:700;color:#8D6E00;background:#FFF8E1;border-radius:8px;padding:6px 10px;margin-bottom:8px">⚠ 完成後請馬上回報數量，否則會影響其他人的工單顯示<br>Làm xong hãy báo cáo số lượng ngay, nếu không sẽ ảnh hưởng việc của người khác</div>`}
+    ${share?'':`<div style="font-size:11px;font-weight:600;color:#8D6E00;background:#FFF8E1;border-radius:6px;padding:4px 8px;margin-bottom:8px">⚠ 做完馬上回報 / Làm xong báo cáo ngay</div>`}
     ${single?`<div style="font-size:13px;color:#555;margin-bottom:4px">這次再補回報 / Báo thêm lần này：</div>
       <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;align-items:end">
         <div><div style="font-size:12px;color:#888">完成 / Hoàn thành</div><input type="number" min="0" id="ad-${d.id}" value="0" style="width:100%;box-sizing:border-box"></div>
