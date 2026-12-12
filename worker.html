@@ -47,6 +47,14 @@ input:focus{border-color:#185FA5;box-shadow:0 0 0 3px rgba(24,95,165,0.1)}
 .bilabel{display:flex;flex-direction:column;gap:2px}
 .bilabel .zh{font-size:12px;color:#666;font-weight:500}
 .bilabel .vi{font-size:11px;color:#aaa}
+.qbig{background:#EAF3DE;border:2px solid #97C459;border-radius:12px;padding:10px 12px;margin-bottom:10px}
+.qbig .qh{display:flex;justify-content:space-between;align-items:baseline;color:#27500A}
+.qbig .qh b{font-size:17px}.qbig .qh span{font-size:12px}
+.qbig input{height:64px;font-size:34px;font-weight:600;text-align:center;border:2px solid #97C459;border-radius:10px;margin-top:8px;padding:4px}
+.qsm{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:8px}
+.qsm .ql{font-size:13px;font-weight:600}.qsm .ql small{font-weight:400;color:#888;font-size:12px}
+.qsm input{height:46px;font-size:20px;text-align:center;margin-top:4px}
+.qsm .qn{font-size:11px;margin-top:2px}
 .checkin-status{border-radius:12px;padding:1rem;text-align:center;margin-bottom:1rem}
 .checkin-status.in{background:#E8F5E9;border:1px solid #A5D6A7}
 .checkin-status.out{background:#f7f7f7;border:1px solid #e0e0e0}
@@ -863,7 +871,7 @@ function showMain(name){
 window.logoutWorker=function(){
   try{_outRemHide();}catch(e){}
   if(SHARED){sharedClearCache(currentWorker);sharedHide();clearInterval(_shCd);}
-  stopScope();unmountMat();unmountReq();unmountLead();if(currentTab==='mat'||currentTab==='req'||currentTab==='lead')switchTab('pending');
+  stopScope();unmountMat();unmountReq();unmountLead();_leadDate='';if(currentTab==='mat'||currentTab==='req'||currentTab==='lead')switchTab('pending');
   currentWorker=null;localStorage.removeItem('worker_name');renderAnnouncements();window._untilList=[];window._startList=[];untilCheck();
   document.getElementById('main-screen').style.display='none';
   document.getElementById('select-screen').style.display='flex';
@@ -1344,16 +1352,20 @@ function updateLeadTab(){
   if(!on&&currentTab==='lead')switchTab('pending');
   if(on&&currentTab==='lead')renderLead();
 }
-let _leadSub=null,_leadCI=[],_leadDS=[];
+let _leadSub=null,_leadCI=[],_leadDS=[],_leadDate='';
+// 組長可以查以前的日子：換日期就重新讀那天的打卡與派工
+window.leadSetDate=function(d){const t=toTW(new Date().toISOString(),false);_leadDate=!d||d>t?t:d;unmountLead();mountLead();};
 function mountLead(){
   if(_leadSub||!leadMembers())return;
-  const today=toTW(new Date().toISOString(),false);
+  const tt=toTW(new Date().toISOString(),false);if(!_leadDate||_leadDate>tt)_leadDate=tt;
+  const today=_leadDate;
   document.getElementById('lead-root').innerHTML='<div style="text-align:center;color:#888;padding:1.5rem">載入中... / Đang tải...</div>';
   const u1=db.collection('checkins').where('date','==',today).onSnapshot(s=>{_leadCI=s.docs.map(d=>({id:d.id,...d.data()}));renderLead();},()=>{});
   const u2=db.collection('dispatches').where('effectiveDate','==',today).onSnapshot(s=>{_leadDS=s.docs.map(d=>({id:d.id,...d.data()}));renderLead();},()=>{});
   _leadSub=()=>{u1();u2();};
 }
 function unmountLead(){if(_leadSub){_leadSub();_leadSub=null;}}
+function leadShift(n){const d=new Date(_leadDate+'T00:00:00Z');d.setUTCDate(d.getUTCDate()+n);return d.toISOString().slice(0,10);}
 function renderLead(){
   const root=document.getElementById('lead-root');if(!root||currentTab!=='lead')return;
   const ms=leadMembers()||[];
@@ -1367,12 +1379,18 @@ function renderLead(){
     return{w,c,ds,leave,unrep,noIn:!c.inTime&&!leave};
   });
   const nNoIn=rows.filter(r=>r.noIn&&r.ds.length).length,nUn=rows.filter(r=>r.unrep).length;
+  const tt=toTW(new Date().toISOString(),false),isToday=_leadDate===tt;
   const ciTxt=r=>r.leave?`<span style="color:#6A1B9A">📋 ${esc(r.c.leaveType||'請假')} / Nghỉ</span>`
-    :!r.c.inTime?`<span style="color:#C62828;font-weight:700">⚠ 還沒打上班卡 / Chưa vào ca</span>`
-    :`<span style="color:#2E7D32">上班 ${esc(r.c.inTime)}</span>${r.c.outTime?`　<span style="color:#555">下班 ${esc(r.c.outTime)}</span>`:'　<span style="color:#E65100">還沒下班 / Chưa ra ca</span>'}`;
+    :!r.c.inTime?`<span style="color:#C62828;font-weight:700">⚠ ${isToday?'還沒打上班卡 / Chưa vào ca':'沒有打卡 / Không chấm công'}</span>`
+    :`<span style="color:#2E7D32">上班 ${esc(r.c.inTime)}</span>${r.c.outTime?`　<span style="color:#555">下班 ${esc(r.c.outTime)}</span>`:(isToday?'　<span style="color:#E65100">還沒下班 / Chưa ra ca</span>':'　<span style="color:#C62828">沒打下班卡 / Không chấm ra ca</span>')}`;
   root.innerHTML=`<div class="card" style="padding:10px 12px;font-size:13px;color:#555">
-      今天 ${toTW(new Date().toISOString(),false).slice(5).replace('-','/')}　組員 ${ms.length} 人
-      ${nNoIn?`　<b style="color:#C62828">${nNoIn} 人還沒打卡</b>`:''}${nUn?`　<b style="color:#C62828">${nUn} 人有工單沒回報</b>`:''}
+      <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:6px">
+        <button class="btn btn-sm" onclick="leadSetDate(leadShift(-1))">◀</button>
+        <input type="date" value="${_leadDate}" max="${tt}" onchange="leadSetDate(this.value)" style="width:auto;margin:0;padding:4px 6px">
+        <button class="btn btn-sm" ${isToday?'disabled':''} onclick="leadSetDate(leadShift(1))">▶</button>
+        ${isToday?'':`<button class="btn btn-sm" onclick="leadSetDate('')">回到今天 / Hôm nay</button>`}</div>
+      ${isToday?'今天':_leadDate.slice(5).replace('-','/')}　組員 ${ms.length} 人
+      ${nNoIn?`　<b style="color:#C62828">${nNoIn} 人${isToday?'還沒打卡':'沒打卡'}</b>`:''}${nUn?`　<b style="color:#C62828">${nUn} 人有工單沒回報</b>`:''}
       <div style="font-size:12px;color:#888;margin-top:2px">只能查看；請提醒本人自己打卡、回報 / Chỉ xem, hãy nhắc tổ viên tự chấm công và báo số lượng</div></div>`+
     (rows.length?rows.map(r=>`<div class="card" style="padding:10px 12px;${r.noIn&&r.ds.length||r.unrep?'border-left:4px solid #E53935':''}">
       <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;align-items:baseline"><b style="font-size:16px">${esc(r.w)}</b><span style="font-size:13px">${ciTxt(r)}</span></div>
@@ -1380,7 +1398,7 @@ function renderLead(){
           <span>${esc(d.orderName||'')} <span style="color:#888;font-size:12px">${esc(d.orderSpec||'')}</span></span>
           ${q||d.groupReportedAt?`<span style="color:#2E7D32;white-space:nowrap">已回報 ${d.doneQty||0}${d.defectQty?` <span style="color:#C62828">不良 ${d.defectQty}</span>`:''}${d.shortageQty?` <span style="color:#E65100">不足 ${d.shortageQty}</span>`:''}</span>`
             :`<span style="color:#C62828;font-weight:700;white-space:nowrap">未回報 / Chưa báo</span>`}</div>`;}).join('')
-        :'<div style="font-size:13px;color:#aaa;padding-top:4px">今天沒有派工 / Hôm nay không có việc</div>'}
+        :`<div style="font-size:13px;color:#aaa;padding-top:4px">${isToday?'今天沒有派工 / Hôm nay không có việc':'這天沒有派工 / Không có việc'}</div>`}
       ${r.c.outNoReport?`<div style="margin-top:6px;background:#FFF3E0;border-radius:6px;padding:6px 8px;font-size:13px;color:#E65100">📝 下班沒回報的原因 / Lý do chưa báo：<b>${esc(r.c.outNoReport.reason)}</b></div>`:''}</div>`).join('')
     :'<div style="color:#aaa;text-align:center;padding:1.5rem">沒有組員</div>');
 }
@@ -1549,19 +1567,15 @@ function renderHistory(){
           :`<div style="font-size:11px;color:#888;margin-bottom:10px">
           訂單總量 ${o?o.qty:'-'} ／ 其他已回報 ${othersRep} ／ <strong style="color:#185FA5">可回報 ${remain}</strong>
         </div>`}
-        <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-bottom:8px">
-          <div>
-            <div style="font-size:11px;color:#2E7D32;font-weight:600;margin-bottom:3px">✓ 完成 / Hoàn thành</div>
-            <input type="number" id="eh-done-${d.id}" min="0" max="${remain}" value="${d.doneQty||0}" oninput="validateEdit('${d.id}')" inputmode="numeric">
-          </div>
-          <div>
-            <div style="font-size:11px;color:#C62828;font-weight:600;margin-bottom:3px">✗ 不良 / Lỗi</div>
-            <input type="number" id="eh-def-${d.id}" min="0" max="${remain}" value="${d.defectQty||0}" oninput="validateEdit('${d.id}')" inputmode="numeric">
-          </div>
-          <div>
-            <div style="font-size:11px;color:#E65100;font-weight:600;margin-bottom:3px">✗ 來料不足</div>
-            <input type="number" id="eh-sho-${d.id}" min="0" max="${remain}" value="${d.shortageQty||0}" oninput="validateEdit('${d.id}')" inputmode="numeric">
-          </div>
+        <div class="qbig">
+          <div class="qh"><b>✓ 加工完成 <span style="font-size:14px">Hoàn thành</span></b><span>計入薪資</span></div>
+          <input type="number" id="eh-done-${d.id}" min="0" max="${remain}" value="${d.doneQty||0}" oninput="validateEdit('${d.id}')" onfocus="if(this.value==='0')this.select()" inputmode="numeric">
+        </div>
+        <div class="qsm">
+          <div><div class="ql" style="color:#C62828">✗ 不良品 <small>Hàng lỗi</small></div>
+            <input type="number" id="eh-def-${d.id}" min="0" max="${remain}" value="${d.defectQty||0}" oninput="validateEdit('${d.id}')" onfocus="if(this.value==='0')this.select()" inputmode="numeric"></div>
+          <div><div class="ql" style="color:#E65100">✗ 來料不足 <small>Thiếu NVL</small></div>
+            <input type="number" id="eh-sho-${d.id}" min="0" max="${remain}" value="${d.shortageQty||0}" oninput="validateEdit('${d.id}')" onfocus="if(this.value==='0')this.select()" inputmode="numeric"></div>
         </div>
         <div id="ee-${d.id}" class="err-box"></div>
         <div style="display:flex;gap:8px;margin-top:8px">
@@ -1918,6 +1932,7 @@ function renderWorkerMain(){
   // 一起加工：同一張訂單（含同批次合併的訂單）今天也在做的其他員工，與他在這張單的回報數量
   // 資料來源：待辦訂單上所有人的派工本來就已讀進來（計算可回報量用），不增加讀取
   function coWorkHtml(list){
+    return''; // 2026/12：不再列出一起加工的其他人名字與回報數量（卡片上仍寫「N 人一起做、全部還有 N 支」）
     const ids=new Set();
     list.forEach(d=>{if(d.orderId!=null&&d.orderId!=='')ids.add(d.orderId);(d.mergedOrderIds||[]).forEach(x=>ids.add(x));});
     // 合併卡片：同一次派工、同品名的所有訂單都算（有些訂單已做滿、不在卡片上，但同伴的回報可能在那裡）
@@ -2111,25 +2126,20 @@ function renderWorkerMain(){
             <div class="pcol">單價 / <span style="color:#aaa">Đơn giá</span>：<strong>$${d.itemPrice}</strong>／件</div>
             ${dispNoteBox([d])}
           </div>
-          <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;margin-bottom:8px">
-            <div>
-              <div class="bilabel"><span class="zh">✓ 加工完成</span><span class="vi">Hoàn thành</span></div>
-              <input type="number" id="rd-${d.id}" min="0" max="${remain}" value="0" oninput="validateRpt('${d.id}')" inputmode="numeric" style="margin-top:4px">
-              <div style="font-size:11px;color:#2E7D32;margin-top:2px">計入薪資</div>
-            </div>
-            <div>
-              <div class="bilabel"><span class="zh">✗ 不良品</span><span class="vi">Hàng lỗi</span></div>
-              <input type="number" id="rf-${d.id}" min="0" max="${remain}" value="0" oninput="validateRpt('${d.id}')" inputmode="numeric" style="margin-top:4px">
-              <div style="font-size:11px;color:#C62828;margin-top:2px">不計薪資</div>
-            </div>
-            <div>
-              <div class="bilabel"><span class="zh">✗ 來料不足</span><span class="vi">Thiếu NVL</span></div>
-              <input type="number" id="rs-${d.id}" min="0" max="${remain}" value="0" oninput="validateRpt('${d.id}')" inputmode="numeric" style="margin-top:4px">
-              <div style="font-size:11px;color:#E65100;margin-top:2px">不計薪資</div>
-            </div>
+          <div class="qbig">
+            <div class="qh"><b>✓ 加工完成 <span style="font-size:14px">Hoàn thành</span></b><span>計入薪資</span></div>
+            <input type="number" id="rd-${d.id}" min="0" max="${remain}" value="0" oninput="validateRpt('${d.id}')" onfocus="if(this.value==='0')this.select()" inputmode="numeric">
+          </div>
+          <div class="qsm">
+            <div><div class="ql" style="color:#C62828">✗ 不良品 <small>Hàng lỗi</small></div>
+              <input type="number" id="rf-${d.id}" min="0" max="${remain}" value="0" oninput="validateRpt('${d.id}')" onfocus="if(this.value==='0')this.select()" inputmode="numeric">
+              <div class="qn" style="color:#C62828">不計薪資</div></div>
+            <div><div class="ql" style="color:#E65100">✗ 來料不足 <small>Thiếu NVL</small></div>
+              <input type="number" id="rs-${d.id}" min="0" max="${remain}" value="0" oninput="validateRpt('${d.id}')" onfocus="if(this.value==='0')this.select()" inputmode="numeric">
+              <div class="qn" style="color:#E65100">不計薪資</div></div>
           </div>
           <div style="font-size:12px;color:#888;text-align:right;margin-bottom:4px">
-            本次回報總數：<span id="rtotal-${d.id}" style="font-weight:600;color:#185FA5">0</span>
+            本次回報總數：<span id="rtotal-${d.id}" style="font-weight:600;color:#185FA5;font-size:18px">0</span>
           </div>
           <div id="re-${d.id}" class="err-box"></div>
           <div style="margin-top:10px">
@@ -2150,8 +2160,9 @@ function renderWorkerMain(){
         const gq=(list.find(d=>d.groupQty>0)||{}).groupQty||0;
         const prices=[...new Set(list.map(d=>d.itemPrice))];
         const inp=(k,label,color)=>`<div>
-              <div style="font-size:11px;color:${color};font-weight:600;margin-bottom:3px">${label}</div>
-              <input type="number" id="g${k}-${gid}" min="0" value="0" inputmode="numeric" oninput="grpUpdate('g','${gid}')">
+              <div class="ql" style="color:${color}">${label}</div>
+              <input type="number" id="g${k}-${gid}" min="0" value="0" inputmode="numeric" oninput="grpUpdate('g','${gid}')" onfocus="if(this.value==='0')this.select()">
+              <div class="qn" style="color:${color}">不計薪資</div>
             </div>`;
         return`<div class="card" data-grp="g${gid}" data-ids="${list.map(d=>d.id).join(',')}"${group._rank?' style="border:2px solid #1565C0"':''}>
           ${stepBarW(first)}${prioHead(group._rank)}${seqHead(list)}${oneHead(group)}${startBar(list)}${untilBar(list)}
@@ -2165,11 +2176,13 @@ function renderWorkerMain(){
             <div class="pcol">單價 / <span style="color:#aaa">Đơn giá</span>：<strong>${prices.map(p=>'$'+p).join('、')}</strong>／件</div>
             ${dispNoteBox(list)}
           </div>
-          <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;margin-bottom:8px">
-            ${inp('d','✓ 完成 / Hoàn thành','#2E7D32')}${inp('f','✗ 不良 / Lỗi','#C62828')}${inp('s','✗ 來料不足 / Thiếu NVL','#E65100')}
+          <div class="qbig">
+            <div class="qh"><b>✓ 加工完成 <span style="font-size:14px">Hoàn thành</span></b><span>計入薪資</span></div>
+            <input type="number" id="gd-${gid}" min="0" value="0" inputmode="numeric" oninput="grpUpdate('g','${gid}')" onfocus="if(this.value==='0')this.select()">
           </div>
+          <div class="qsm">${inp('f','✗ 不良品 <small>Hàng lỗi</small>','#C62828')}${inp('s','✗ 來料不足 <small>Thiếu NVL</small>','#E65100')}</div>
           <div style="font-size:12px;color:#888;text-align:right;margin-bottom:4px">
-            本次回報總數：<span id="gt-${gid}" style="font-weight:600;color:#185FA5">0</span>
+            本次回報總數：<span id="gt-${gid}" style="font-weight:600;color:#185FA5;font-size:18px">0</span>
           </div>
           <div id="ge-${gid}" class="err-box"></div>
           <div id="gp-${gid}" style="background:#f8f9fa;border-radius:8px;padding:0 10px;margin-top:6px"></div>
