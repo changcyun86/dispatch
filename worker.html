@@ -193,6 +193,9 @@ body.no-price .pcol{display:none!important}
       <div id="checkin-msg" style="font-size:12px;color:#888;margin-top:8px;text-align:center"></div>
     </div>
 
+    <!-- 快速回報：目前第一張工單 -->
+    <div id="wm-quick"></div>
+    <div id="wm-drink"></div>
     <!-- 公告 -->
     <div id="wm-ann"></div>
     <!-- 分頁 -->
@@ -219,7 +222,6 @@ body.no-price .pcol{display:none!important}
       <div style="display:flex;justify-content:flex-end;margin-bottom:8px">
         <button class="btn btn-sm" onclick="manualRefresh()">🔄 重新整理 / Làm mới</button>
       </div>
-      <div id="wm-drink"></div>
       <div id="wm-tasks"><div style="text-align:center;color:#aaa;padding:2rem">載入中... / Đang tải...</div></div>
     </div>
 
@@ -1321,6 +1323,7 @@ async function _doCheckin(type,opt){
 window.switchTab=function(tab){
   currentTab=tab;
   document.getElementById('panel-pending').style.display=tab==='pending'?'block':'none';
+  ['wm-quick','wm-drink'].forEach(i=>{const e=document.getElementById(i);if(e)e.style.display=tab==='pending'?'':'none';});
   document.getElementById('panel-history').style.display=tab==='history'?'block':'none';
   document.getElementById('tab-pending').classList[tab==='pending'?'add':'remove']('active');
   document.getElementById('tab-history').classList[tab==='history'?'add':'remove']('active');
@@ -1852,7 +1855,7 @@ function qtyBoxHtml(list,remain){
   else big=`全部還有 / Còn tất cả：<b style="font-size:24px">${left}</b> 支`;
   // 分工：數量是「這一階段」的
   if(k)sub=(sub?sub+'<br>':'')+`這是第${ZH_NUM[k]||k}階段的數量 / Số lượng của giai đoạn ${k}`;
-  return`<div style="background:${bg};color:${c};border-radius:10px;padding:8px 12px;margin-bottom:6px;line-height:1.5">
+  return`<div class="qbx" style="background:${bg};color:${c};border-radius:10px;padding:8px 12px;margin-bottom:6px;line-height:1.5">
     <div style="font-size:15px;font-weight:700">${big}</div>${sub?`<div style="font-size:12px;font-weight:600">${sub}</div>`:''}</div>
     <div style="font-size:12px;color:#888;line-height:1.6">訂單總數 / Tổng đơn：${total}　還沒做 / Còn lại：${left}　你最多可回報 / Tối đa：<b style="color:#185FA5">${remain}</b></div>`;
 }
@@ -2883,6 +2886,76 @@ window.validateRpt=function(id){
   }
   return true;
 }
+// ── 快速回報框（打卡下方）：鏡像待辦清單裡第一張可回報的卡片 ──
+function _qTarget(){
+  const el=document.getElementById('wm-quick');if(!el||!el._key)return null;
+  const g=el._key.startsWith('gd-'),k=el._key.slice(3);
+  const ids=g?['gd-'+k,'gf-'+k,'gs-'+k]:['rd-'+k,'rf-'+k,'rs-'+k];
+  const real=ids.map(i=>document.getElementById(i));if(!real[0])return null;
+  return{g,k,real,tot:document.getElementById((g?'gt-':'rtotal-')+k),err:document.getElementById((g?'ge-':'re-')+k)};
+}
+window.renderQuick=function(){
+  const el=document.getElementById('wm-quick');if(!el)return;
+  const inp=document.querySelector('#wm-tasks input[id^="rd-"],#wm-tasks input[id^="gd-"]');
+  if(!inp){el.innerHTML='';el._key='';return;}
+  const card=inp.closest('.card');const g=inp.id.startsWith('gd-');
+  const name=(card.querySelector('span[style*="font-size:15px"]')||{}).textContent||'';
+  const spec=(card.querySelector('span[style*="color:#aaa;font-size:12px"]')||{}).textContent||'';
+  const qb=card.querySelector('.qbx');
+  const same=el._key===inp.id,old=same?['q-d','q-f','q-s'].map(q=>(document.getElementById(q)||{}).value||'0'):null;
+  const hadFocus=same&&document.activeElement&&/^q-[dfs]$/.test(document.activeElement.id)?document.activeElement.id:'';
+  el._key=inp.id;
+  const sel="onfocus=\"if(this.value==='0')this.select()\" oninput=\"quickSync()\" inputmode=\"numeric\" type=\"number\" min=\"0\"";
+  el.innerHTML=`<div class="card" style="border:2px solid #97C459">
+    <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-bottom:6px">
+      <div><span style="font-weight:600;font-size:16px">${name}</span>${spec?` <span style="color:#aaa;font-size:12px">${spec}</span>`:''}</div>
+      <span style="font-size:12px;color:#185FA5;white-space:nowrap;cursor:pointer" onclick="quickGo()">看詳細 / Chi tiết ↓</span>
+    </div>
+    ${qb?qb.outerHTML:''}
+    <div class="qbig">
+      <div class="qh"><b>✓ 加工完成 <span style="font-size:14px">Hoàn thành</span></b><span>計入薪資</span></div>
+      <input id="q-d" ${sel} value="0">
+    </div>
+    <div class="qsm">
+      <div><div class="ql" style="color:#C62828">✗ 不良品 <small>Hàng lỗi</small></div><input id="q-f" ${sel} value="0"><div class="qn" style="color:#C62828">不計薪資</div></div>
+      <div><div class="ql" style="color:#E65100">✗ 來料不足 <small>Thiếu NVL</small></div><input id="q-s" ${sel} value="0"><div class="qn" style="color:#E65100">不計薪資</div></div>
+    </div>
+    <div style="font-size:12px;color:#888;text-align:right;margin-bottom:4px">本次回報總數：<span id="q-t" style="font-weight:600;color:#185FA5;font-size:18px">0</span></div>
+    <div id="q-e" class="err-box"></div>
+    <button class="btn btn-primary" style="width:100%;margin-top:10px;padding:12px;font-size:15px" onclick="quickSubmit()">回報完工 / Báo cáo hoàn thành</button>
+  </div>`;
+  if(old&&old.some(v=>v!=='0'&&v!=='')){['q-d','q-f','q-s'].forEach((q,i)=>document.getElementById(q).value=old[i]);quickSync();}
+  else quickPull();
+  if(hadFocus){const f=document.getElementById(hadFocus);if(f){f.focus();try{const v=f.value;f.value='';f.value=v;}catch(e){}}}
+};
+// 卡片 → 快速框（重新整理後保留已輸入的數字、雙向同步）
+function quickPull(){
+  const t=_qTarget();if(!t)return;
+  ['q-d','q-f','q-s'].forEach((q,i)=>{const r=t.real[i],e=document.getElementById(q);if(r&&e&&e!==document.activeElement)e.value=r.value;});
+  const qt=document.getElementById('q-t'),qe=document.getElementById('q-e');
+  if(qt&&t.tot)qt.textContent=t.tot.textContent;
+  if(qe&&t.err){qe.textContent=t.err.textContent;qe.style.display=t.err.style.display==='block'?'block':'none';}
+}
+window.quickSync=function(){
+  const t=_qTarget();if(!t)return;
+  ['q-d','q-f','q-s'].forEach((q,i)=>{if(t.real[i])t.real[i].value=document.getElementById(q).value;});
+  if(t.g)grpUpdate('g',t.k);else validateRpt(t.k);
+  quickPull();
+};
+window.quickSubmit=function(){
+  const t=_qTarget();if(!t){toast('請重新整理 / Vui lòng làm mới');return;}
+  quickSync();
+  const b=t.real[0].closest('.card').querySelector('button[onclick^="submitRpt"],button[onclick^="submitGroupRpt"]');
+  if(b)b.click();
+  setTimeout(quickPull,50);
+};
+window.quickGo=function(){
+  const t=_qTarget();if(!t)return;
+  if(typeof switchTab==='function')switchTab('pending');
+  t.real[0].closest('.card').scrollIntoView({behavior:'smooth',block:'start'});
+};
+document.addEventListener('input',e=>{const id=e.target&&e.target.id||'';if(/^(r|g)[dfs]-/.test(id))quickPull();});
+(function(){const w=document.getElementById('wm-tasks');if(w&&window.MutationObserver)new MutationObserver(()=>renderQuick()).observe(w,{childList:true});})();
 const _submitting=new Set();
 window.submitRpt=async function(id){
   if(_submitting.has(id))return;
