@@ -4681,6 +4681,35 @@ function renderExtraAlert(){
     const c=document.getElementById('exs-'+id);if(c)c.checked=!!k.c;}
 }
 let _exBusyA=false;
+// 套用處理結果：mode 'extra'＝只算薪資；'done'＝轉成一筆已確認的派工回報、加進訂單完工
+async function exApply(x,price,mode,save,ask){
+  const now=new Date().toISOString(),by=confirmerName();
+  if(mode==='done'){
+    const oid=x.orderId;
+    const o=window.DB.orders.find(z=>z.id===oid);
+    if(!o){alert('找不到這張訂單，無法算進完工。可以改選「算額外加做」。');return false;}
+    if(ask&&!confirm(`把 ${x.worker} 的「${x.name}」${x.qty} 支算進「${o.name}」的完工？\n（單價 $${price}，訂單完工會增加 ${x.qty}）`))return false;
+    const p=window.DB.dispatches.find(z=>String(z.id)===String(x.dispId))||{};
+    const did='X'+Date.now();
+    const nd={id:did,orderId:oid,orderNo:x.orderNo||p.orderNo||o.orderno||'',orderName:x.orderName||o.name,orderSpec:x.orderSpec||o.spec||'',worker:x.worker,
+      itemPrice:price,assignQty:x.qty,doneQty:x.qty,defectQty:0,shortageQty:0,status:'回報中',adminConfirmed:true,confirmedBy:by,confirmedAt:now,
+      effectiveDate:x.date,createdAt:p.createdAt||now,lastReportAt:now,batchId:did,fromExtra:x.id,
+      workerNote:`另外加做：${x.name}`};
+    if(x.step)Object.assign(nd,{step:x.step,stepCount:x.stepCount||0,stepName:x.stepName||''});
+    await db.collection('dispatches').doc(did).set(nd);
+    if(!window.DB.dispatches.some(z=>z.id===did))window.DB.dispatches.push(nd);
+    await saveOrder({...o,...orderTotalsPatch(o,window.DB.dispatches.filter(z=>z.orderId===oid))});
+    await db.collection('extras').doc(x.id).set({...x,status:'done',price,mode,dispNew:did,decidedAt:now,decidedBy:by},{merge:true});
+    Object.assign(x,{status:'done',price,mode,dispNew:did});
+  }else{
+    await db.collection('extras').doc(x.id).set({...x,status:'extra',price,mode:'extra',decidedAt:now,decidedBy:by},{merge:true});
+    Object.assign(x,{status:'extra',price,mode:'extra'});
+  }
+  if(save){try{await db.collection('system').doc('workerFlow').set({extraNames:{[`${x.orderName||''}||${x.orderSpec||''}`]:firebase.firestore.FieldValue.arrayUnion(x.name)}},{merge:true});
+    const wf=window.WF_EXN||(window.WF_EXN={});const k=`${x.orderName||''}||${x.orderSpec||''}`;wf[k]=[...new Set([...(wf[k]||[]),x.name])];}catch(e){console.warn(e);}}
+  if(!window.DB.extras.some(e=>e.id===x.id))window.DB.extras.push(x);
+  return true;
+}
 window.exConfirm=async function(id){
   const x=(window.DB.extras||[]).find(e=>e.id===id);if(!x||x.status!=='pending'||_exBusyA)return;
   const pv=document.getElementById('exp-'+id)?.value;
@@ -4688,37 +4717,78 @@ window.exConfirm=async function(id){
   if(pv===''||pv==null||isNaN(price)||price<0){alert('請先填單價（沒有工錢請填 0）');document.getElementById('exp-'+id)?.focus();return;}
   const mode=(document.querySelector(`input[name="exm-${id}"]:checked`)||{}).value||'extra';
   const save=document.getElementById('exs-'+id)?.checked;
-  const now=new Date().toISOString(),by=confirmerName();
-  if(mode==='done'){
-    const oid=x.orderId;
-    if(oid!==''&&oid!=null&&!rsGuard([oid],false,()=>exConfirm(id)))return;
-    const o=window.DB.orders.find(z=>z.id===oid);
-    if(!o){alert('找不到這張訂單，無法算進完工。可以改選「算額外加做」。');return;}
-    if(!confirm(`把 ${x.worker} 的「${x.name}」${x.qty} 支算進「${o.name}」的完工？\n（單價 $${price}，訂單完工會增加 ${x.qty}）`))return;
-    _exBusyA=true;
-    try{
-      const p=window.DB.dispatches.find(z=>String(z.id)===String(x.dispId))||{};
-      const did='X'+Date.now();
-      const nd={id:did,orderId:oid,orderNo:x.orderNo||p.orderNo||o.orderno||'',orderName:x.orderName||o.name,orderSpec:x.orderSpec||o.spec||'',worker:x.worker,
-        itemPrice:price,assignQty:x.qty,doneQty:x.qty,defectQty:0,shortageQty:0,status:'回報中',adminConfirmed:true,confirmedBy:by,confirmedAt:now,
-        effectiveDate:x.date,createdAt:p.createdAt||now,lastReportAt:now,batchId:did,fromExtra:id,
-        workerNote:`另外加做：${x.name}`};
-      if(x.step)Object.assign(nd,{step:x.step,stepCount:x.stepCount||0,stepName:x.stepName||''});
-      await db.collection('dispatches').doc(did).set(nd);
-      if(!window.DB.dispatches.some(z=>z.id===did))window.DB.dispatches.push(nd);
-      const allDisp=window.DB.dispatches.filter(z=>z.orderId===oid);
-      await saveOrder({...o,...orderTotalsPatch(o,allDisp)});
-      await db.collection('extras').doc(id).update({status:'done',price,mode,dispNew:did,decidedAt:now,decidedBy:by});
-    }catch(e){_exBusyA=false;console.error(e);toast('更新失敗，請重試');return;}
-  }else{
-    _exBusyA=true;
-    try{await db.collection('extras').doc(id).update({status:'extra',price,mode,decidedAt:now,decidedBy:by});}
-    catch(e){_exBusyA=false;toast('更新失敗，請重試');return;}
-  }
-  if(save){try{await db.collection('system').doc('workerFlow').set({extraNames:{[`${x.orderName||''}||${x.orderSpec||''}`]:firebase.firestore.FieldValue.arrayUnion(x.name)}},{merge:true});}catch(e){console.warn(e);}}
-  _exBusyA=false;
-  Object.assign(x,{status:mode==='done'?'done':'extra',price});renderExtraAlert();
-  toast(mode==='done'?'已算進訂單完工':'已確認（額外加做）');
+  if(mode==='done'&&x.orderId!==''&&x.orderId!=null&&!rsGuard([x.orderId],false,()=>exConfirm(id)))return;
+  _exBusyA=true;let okk=false;
+  try{okk=await exApply(x,price,mode,save,true);}catch(e){console.error(e);toast('更新失敗，請重試');}
+  _exBusyA=false;if(!okk)return;
+  renderExtraAlert();toast(mode==='done'?'已算進訂單完工':'已確認（額外加做）');
+};
+// ── 調整視窗裡的「另外加做」：管理員直接新增（不用再確認）、刪除 ──
+function adjExtraHtml(d){
+  const list=(window.DB.extras||[]).filter(x=>String(x.dispId)===String(d.id)&&x.status!=='rejected').sort((a,b)=>(a.at||'').localeCompare(b.at||''));
+  const names=((window.WF_EXN||{})[`${d.orderName||''}||${d.orderSpec||''}`])||[];
+  const st={pending:['待處理','#E65100','#FFF3E0'],extra:['算額外','#2E7D32','#E8F5E9'],done:['算完工','#1565C0','#E3F2FD']};
+  const L='display:inline-flex;align-items:center;gap:4px;margin:0;cursor:pointer;font-size:13px';
+  return`<div id="adj-extra" style="border:1.5px solid #AFA9EC;background:#F4F3FE;border-radius:8px;padding:8px 10px;margin-top:12px;font-size:13px">
+    <div style="font-weight:700;color:#3C3489">＋ 另外加做（這張派工）</div>
+    ${list.length?list.map(x=>{const t=st[x.status]||st.pending;return`<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:3px 0;color:#3C3489">
+      <span><b>${dueEsc(x.name)}</b> ${x.qty} 支${x.price!=null&&x.status!=='pending'?` × $${x.price}`:''}　<span style="color:#888;font-size:11px">${dueEsc((x.date||'').slice(5).replace('-','/'))}</span></span>
+      <span style="font-size:11px;background:${t[2]};color:${t[1]};border-radius:8px;padding:0 6px">${t[0]}</span>
+      <span style="color:#C62828;cursor:pointer;font-size:12px" onclick="adjExDel('${dueEsc(x.id)}','${dueEsc(d.id)}')">刪除</span></div>`;}).join(''):'<div style="color:#999;font-size:12px;padding:2px 0">目前沒有</div>'}
+    <div style="border-top:1px dashed #AFA9EC;margin-top:6px;padding-top:6px">
+      ${names.length?`<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px">${names.map(n=>`<span onclick="document.getElementById('adjx-name').value=this.textContent" style="border:1px solid #AFA9EC;background:#fff;border-radius:12px;padding:1px 10px;color:#3C3489;cursor:pointer">${dueEsc(n)}</span>`).join('')}</div>`:''}
+      <div style="display:grid;grid-template-columns:2fr 1fr 1fr;gap:6px">
+        <input type="text" id="adjx-name" maxlength="30" placeholder="做了什麼（例：打磨）" style="margin:0">
+        <input type="number" id="adjx-qty" min="1" placeholder="支數" style="margin:0">
+        <input type="number" id="adjx-price" min="0" step="0.01" placeholder="單價" style="margin:0">
+      </div>
+      <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin-top:6px">
+        <label style="${L}"><input type="radio" name="adjx-mode" value="extra" checked style="width:auto;margin:0"> 算額外加做</label>
+        <label style="${L}"><input type="radio" name="adjx-mode" value="done" style="width:auto;margin:0"> 算這張單的完工</label>
+        <label style="${L};color:#555"><input type="checkbox" id="adjx-save" style="width:auto;margin:0"> 以後員工可以直接點選</label>
+        <button class="btn btn-sm" style="background:#534AB7;color:#fff;border-color:#534AB7;margin-left:auto" onclick="adjExAdd('${dueEsc(d.id)}')">＋ 加入</button>
+      </div>
+      <div id="adjx-err" style="color:#C62828;font-size:12px;margin-top:4px"></div>
+      <div style="color:#888;font-size:11px;margin-top:2px">日期用上面的「生效日期」。按「加入」就生效，不用再按「儲存調整」。</div>
+    </div></div>`;
+}
+function adjExRefresh(did){const el=document.getElementById('adj-extra');const d=window.DB.dispatches.find(x=>x.id===did);if(el&&d)el.outerHTML=adjExtraHtml(d);}
+window.adjExAdd=async function(did){
+  const d=window.DB.dispatches.find(x=>x.id===did);if(!d||_exBusyA)return;
+  const err=m=>{const e=document.getElementById('adjx-err');if(e)e.textContent=m;};
+  const name=(document.getElementById('adjx-name').value||'').trim();
+  const qty=parseInt(document.getElementById('adjx-qty').value,10);
+  const pv=document.getElementById('adjx-price').value,price=parseFloat(pv);
+  if(!name)return err('請填做了什麼');if(!(qty>0))return err('請填支數');
+  if(pv===''||isNaN(price)||price<0)return err('請填單價（沒有工錢請填 0）');
+  const mode=(document.querySelector('input[name="adjx-mode"]:checked')||{}).value||'extra';
+  if(mode==='done'&&!rsGuard([d.orderId],false,()=>adjExAdd(did)))return;
+  const date=document.getElementById('adj-effective-date')?.value||dispWorkDate(d);
+  const now=new Date().toISOString();
+  const x={id:`EX-${d.worker}-${Date.now()}`,worker:d.worker,dispId:String(d.id),orderId:d.orderId??'',orderNo:d.orderNo||'',orderName:d.orderName||'',orderSpec:d.orderSpec||'',
+    name,qty,date,at:now,status:'pending',byAdmin:confirmerName()};
+  if(dStep(d))Object.assign(x,{step:d.step,stepCount:d.stepCount||0,stepName:d.stepName||''});
+  _exBusyA=true;let okk=false;
+  try{okk=await exApply(x,price,mode,document.getElementById('adjx-save')?.checked,false);}catch(e){console.error(e);err('儲存失敗，請重試');}
+  _exBusyA=false;if(!okk)return;
+  adjExRefresh(did);renderExtraAlert();toast(mode==='done'?`已加入：${name} ${qty} 支（算進完工）`:`已加入：${name} ${qty} 支（算額外）`);
+};
+window.adjExDel=async function(xid,did){
+  const x=(window.DB.extras||[]).find(e=>e.id===xid);if(!x||_exBusyA)return;
+  if(!confirm(`刪除「${x.name}」${x.qty} 支？${x.status==='done'?'\n（這筆有算進訂單完工，會一起扣回去）':''}`))return;
+  if(x.status==='done'&&!rsGuard([x.orderId],false,()=>adjExDel(xid,did)))return;
+  _exBusyA=true;
+  try{
+    if(x.status==='done'&&x.dispNew){
+      await db.collection('dispatches').doc(x.dispNew).delete();
+      window.DB.dispatches=window.DB.dispatches.filter(z=>z.id!==x.dispNew);
+      const o=window.DB.orders.find(z=>z.id===x.orderId);
+      if(o)await saveOrder({...o,...orderTotalsPatch(o,window.DB.dispatches.filter(z=>z.orderId===x.orderId))});
+    }
+    await db.collection('extras').doc(xid).delete();
+    window.DB.extras=window.DB.extras.filter(e=>e.id!==xid);
+  }catch(e){console.error(e);toast('刪除失敗，請重試');_exBusyA=false;return;}
+  _exBusyA=false;adjExRefresh(did);renderExtraAlert();toast('已刪除');
 };
 window.exReject=async function(id){
   const x=(window.DB.extras||[]).find(e=>e.id===id);if(!x)return;
@@ -5389,6 +5459,7 @@ window.openAdjust=function(id){
     <label>來料不足數量</label>
     <input type="number" id="adj-sho" value="${d.shortageQty||0}" min="0" max="${remain}">
     <div id="adj-err" style="color:#C62828;font-size:12px;margin-top:6px;display:none"></div>
+    ${adjExtraHtml(d)}
     <div style="display:flex;gap:8px;margin-top:14px">
       <button class="btn btn-primary btn-sm" onclick="submitAdjust('${id}')">儲存調整</button>
       <button class="btn btn-sm" onclick="closeModal()">取消</button>
@@ -5653,7 +5724,7 @@ window.deletePartLeave=async function(worker,date,id){
 };
 // ══ 員工一次只看一張工單（2026/12）：system/workerFlow {oneByOne}，沒有這份文件＝開啟 ══
 window.WF={oneByOne:true};
-db.collection('system').doc('workerFlow').onSnapshot(s=>{WF.oneByOne=!(s.exists&&s.data().oneByOne===false);const el=document.getElementById('wf-one');if(el)el.checked=WF.oneByOne;
+db.collection('system').doc('workerFlow').onSnapshot(s=>{WF.oneByOne=!(s.exists&&s.data().oneByOne===false);window.WF_EXN=(s.exists&&s.data().extraNames)||{};const el=document.getElementById('wf-one');if(el)el.checked=WF.oneByOne;
   WF.tempHidePrice=!!(s.exists&&s.data().tempHidePrice);const tp=document.getElementById('wf-tprice');if(tp)tp.checked=!WF.tempHidePrice;},e=>console.warn('workerFlow',e));
 // 臨時工看不看得到加工單價（system/workerFlow.tempHidePrice；沒設定＝看得到）
 // ══ 共用裝置登記（2026/12）══════════════════════════════════════════
