@@ -352,6 +352,7 @@ textarea{resize:vertical;min-height:70px}
           <label>生效日期 <span style="color:#aaa;font-weight:400">（預設今天）</span></label>
           <input type="date" id="d-effective-date" style="margin-top:4px" onchange="dPreviewVis();dMoreSum()" oninput="dPreviewVis()">
           <label id="d-preview-wrap" style="display:none;align-items:center;gap:4px;margin-top:4px;font-size:12px;color:#1565C0;cursor:pointer"><input type="checkbox" id="d-preview" style="width:auto;margin:0"> 👁 讓員工提前看到（派工後員工就能在「預告」看到）</label>
+          <label style="display:flex;align-items:center;gap:6px;margin:6px 0 0;cursor:pointer;font-size:13px;color:#00695C" title="員工一次只看到一張工單時，勾這個的工單會直接顯示、不用等前一張回報"><input type="checkbox" id="d-free-order" style="width:auto;margin:0"> 🔓 不用依序（直接顯示）</label>
         </div>
         <div>
           <label>派工數量</label>
@@ -368,7 +369,6 @@ textarea{resize:vertical;min-height:70px}
       <details id="d-more" style="margin-top:10px;border:1px solid #e0e0e0;border-radius:8px;padding:6px 10px;background:#fafafa" onchange="dMoreSum()" oninput="dMoreSum()">
         <summary style="cursor:pointer;font-size:13px;font-weight:600;color:#555">⚙ 更多設定 <span id="d-more-sum" style="font-weight:400;color:#1565C0"></span></summary>
         <div style="display:flex;align-items:center;gap:12px;margin-top:8px;flex-wrap:wrap;font-size:13px">
-          <label style="display:flex;align-items:center;gap:6px;margin:0;cursor:pointer;color:#00695C" title="員工一次只看到一張工單時，勾這個的工單會直接顯示、不用等前一張回報"><input type="checkbox" id="d-free-order" style="width:auto;margin:0"> 🔓 不用依序（直接顯示）</label>
           <label style="display:flex;align-items:center;gap:6px;margin:0;cursor:pointer"><input type="checkbox" id="d-multiday" style="width:auto;margin:0" onchange="document.getElementById('d-maxdays-wrap').style.display=this.checked?'flex':'none'"> 多日工作</label>
           <span id="d-maxdays-wrap" style="display:none;align-items:center;gap:6px">天數上限 <input type="number" id="d-maxdays" min="2" value="2" style="width:70px;margin:0"> 天 <span style="color:#aaa;font-size:11px">（最多可按「還在做」上限減 1 次，最後一天必須回報數量）</span></span>
           <span style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">▶ 幾點開始 <span id="d-start-time-box"></span></span>
@@ -4143,12 +4143,11 @@ window.dQmPick=function(m){const r=document.querySelector(`input[name="d-qm"][va
 window.dMoreSum=function(){
   const el=document.getElementById('d-more-sum');if(!el)return;
   const a=[];
-  if(document.getElementById('d-free-order')?.checked)a.push('不用依序');
   if(document.getElementById('d-multiday')?.checked)a.push('多日 '+(document.getElementById('d-maxdays')?.value||'')+' 天');
   const st=untilPickerVal('d-start-time'),ut=untilPickerVal('d-until-time');
   if(st)a.push(st+' 開始');if(ut)a.push((document.getElementById('d-until-must')?.checked?ut+' 前必須做完':'做到 '+ut));
   if((document.getElementById('d-note')?.value||'').trim())a.push('有備註');
-  el.textContent=a.length?'（已設定：'+a.join('、')+'）':'（不用依序、多日、時間、備註）';
+  el.textContent=a.length?'（已設定：'+a.join('、')+'）':'（多日、時間、備註）';
 };
 // 派工前：同一張單之前派給的人還沒回報 → 剩餘數量可能不準（例如昨天有人做了沒報），先補登或確認
 const _dOrdSub=new Map();
@@ -4165,13 +4164,7 @@ function dUnrepList(ids){
 function dUnrepHtml(ids){
   ids.forEach(dEnsureOrderDisp);
   const L=dUnrepList(ids);if(!L.length)return'';
-  return`<div style="background:#FFEBEE;border:1px solid #EF9A9A;border-radius:6px;padding:6px 8px;margin-bottom:6px;font-size:12px;color:#B71C1C">
-    <div style="font-weight:700">⚠ 之前派到這些訂單的人還沒回報，上面的剩餘數量可能不準</div>
-    <div style="color:#888;margin-bottom:2px">有做的請先幫他補登數量；確定沒做就按「沒做」，之後不再提醒。</div>
-    ${L.map(d=>`<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;padding:2px 0">
-      <b>${dueEsc(d.worker)}</b> ${dispWorkDate(d).slice(5).replace('-','/')} ${dueEsc(d.orderName||'')}${d.orderNo?` <span style="color:#888">${dueEsc(d.orderNo)}</span>`:''}${dStep(d)?` 〔第${d.step}道〕`:''}
-      <button class="btn btn-sm" style="padding:0 8px;font-size:11px" onclick="openAdjust('${d.id}')">幫他補登</button>
-      <button class="btn btn-sm" style="padding:0 8px;font-size:11px" onclick="noReportOk('${d.id}')">沒做</button></div>`).join('')}</div>`;
+  return`<div style="background:#FFEBEE;border:1px solid #EF9A9A;border-radius:6px;padding:4px 8px;margin-bottom:6px;font-size:12px;color:#B71C1C;font-weight:600">⚠ 之前派到這些訂單的人還沒回報，上面的剩餘數量可能不準</div>`;
 }
 window.dQtyHint=function(){
   // 換算「每人數量」放進 d-assign-qty（合計平分：無條件進位，實際派工時多出來的分給前面的人）
