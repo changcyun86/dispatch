@@ -4933,8 +4933,17 @@ window.renderPeople=function(){
   const money=n=>'$'+Math.round(n).toLocaleString();
   const amtRow=r=>r.list.reduce((a,d)=>a+(d.doneQty||0)*(d.itemPrice||0),0);
   const amtEx=e=>e.status==='extra'?(e.qty||0)*(e.price||0):0;
-  const dayTot=dd=>({qty:dd.rows.reduce((a,r)=>a+r.list.reduce((b,d)=>b+(d.doneQty||0),0),0)+dd.ex.filter(e=>e.status==='extra').reduce((a,e)=>a+(e.qty||0),0),
-    amt:dd.rows.reduce((a,r)=>a+amtRow(r),0)+dd.ex.reduce((a,e)=>a+amtEx(e),0)});
+  // 金額：正職與計件臨時工＝完成數×單價；時薪／日薪臨時工＝工時×時薪／日薪（跟週薪單同算法）
+  const dayTot=(dd,w)=>{
+    const qty=dd.rows.reduce((a,r)=>a+r.list.reduce((b,d)=>b+(d.doneQty||0),0),0)+dd.ex.filter(e=>e.status==='extra').reduce((a,e)=>a+(e.qty||0),0);
+    const piece=dd.rows.reduce((a,r)=>a+amtRow(r),0)+dd.ex.reduce((a,e)=>a+amtEx(e),0);
+    if(!w||!empIsTemp(w))return{qty,amt:piece,mins:0};
+    const info=(EMPINFO.byName[w])||{},c=dd.ci&&!dd.ci.leave?dd.ci:null;
+    const type=(c&&c.payType)||info.payType||'piece';
+    if(type==='day')return{qty,amt:c||qty?Number(info.dayRate)||0:0,type,mins:0};
+    if(type==='hour'){const m=tpMinutes(c);return{qty,amt:m==null?0:tpCeil(m/60*(Number(info.hourRate)||0)),type,mins:m||0,noOut:m==null&&!!(c&&c.inTime)};}
+    return{qty,amt:piece,type,mins:0};};
+  const payTag=t=>t.type==='hour'?`<span style="font-size:11px;color:#6A1B9A">時薪 ${tpHM(t.mins)}${t.noOut?'（未打下班卡）':''}</span> `:t.type==='day'?'<span style="font-size:11px;color:#6A1B9A">日薪</span> ':'';
   const ciTxt=c=>{if(!c)return'<span style="color:#aaa">沒有打卡</span>';
     if(c.leave&&!c.inTime)return`<span style="color:#6A1B9A">請假${c.leaveType?'（'+dueEsc(c.leaveType)+'）':''}</span>`;
     return`${dueEsc(c.inTime||'?')} → ${c.outTime?dueEsc(c.outTime):'<span style="color:#C62828">未打下班卡</span>'}`;};
@@ -4949,9 +4958,10 @@ window.renderPeople=function(){
     const qty=st.k==='unrep'||st.k==='wait'||st.k==='nodo'?'':`${adj?'<span style="color:#6A1B9A;font-size:11px">申請改為</span> ':''}完 <b>${q.d}</b>${q.f?`　<span style="color:#C62828">不良 ${q.f}</span>`:''}${q.s?`　<span style="color:#E65100">缺料 ${q.s}</span>`:''}`;
     const price=d.itemPrice!=null&&qty?`<span style="color:#888;font-size:12px">×$${d.itemPrice}</span>`:'';
     let act='';
-    if(st.k==='pend')act=B('確認',`pplConfirm(${idsJ})`,'background:#2E7D32;color:#fff;border-color:#2E7D32')+B('調整',`openAdjust('${dueEsc(d.id)}')`,'color:#E65100;border-color:#FFB74D')+B('退回',`pplReject(${idsJ})`,'color:#C62828;border-color:#EF9A9A');
-    else if(st.k==='unrep')act=B('調整（補登）',`openAdjust('${dueEsc(d.id)}')`,'color:#E65100;border-color:#FFB74D')+B('沒做',`pplNoRep(${idsJ})`);
-    else act=B('調整',`openAdjust('${dueEsc(d.id)}')`,'color:#E65100;border-color:#FFB74D');
+    const adjFn=r.list.length>1?`pplAdjPick(${idsJ})`:`openAdjust('${dueEsc(d.id)}')`;
+    if(st.k==='pend')act=B('確認',`pplConfirm(${idsJ})`,'background:#2E7D32;color:#fff;border-color:#2E7D32')+B('調整',adjFn,'color:#E65100;border-color:#FFB74D')+B('退回',`pplReject(${idsJ})`,'color:#C62828;border-color:#EF9A9A');
+    else if(st.k==='unrep')act=B('調整（補登）',adjFn,'color:#E65100;border-color:#FFB74D')+B('沒做',`pplNoRep(${idsJ})`);
+    else act=B('調整',adjFn,'color:#E65100;border-color:#FFB74D');
     const note=r.list.map(x=>x.workerNote).filter(Boolean)[0];
     return`<div style="display:flex;gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid #f3f3f3;flex-wrap:wrap">
       <span style="flex:1;min-width:200px">${name}${note&&!d.fromExtra?`<div style="font-size:11px;color:#888">📝 ${dueEsc(note)}</div>`:''}${st.k==='rej'&&d.adjustRejectReason?`<div style="font-size:11px;color:#C62828">退回原因：${dueEsc(d.adjustRejectReason)}</div>`:''}</span>
@@ -4961,12 +4971,12 @@ window.renderPeople=function(){
   const exHtml=e=>{const st={pending:['待處理','#E65100','#FFF3E0'],extra:['算額外','#2E7D32','#E8F5E9'],rejected:['已退回','#888','#f0f0f0']}[e.status]||['','#888','#fff'];
     return`<div style="display:flex;gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid #f3f3f3;flex-wrap:wrap">
       <span style="flex:1;min-width:200px;color:#3C3489">＋ 另外加做：<b>${dueEsc(e.name)}</b> <span style="color:#888;font-size:12px">${dueEsc(e.orderName||'')}${e.orderSpec?' '+dueEsc(e.orderSpec):''}</span></span>
-      <span style="white-space:nowrap">${e.qty} 支 ${e.status==='extra'?`<span style="color:#888;font-size:12px">×$${e.price}</span>`:''}</span>
+      <span style="white-space:nowrap">${e.qty} 支 ${e.status==='extra'?`<span style="color:#185FA5;font-size:12px;cursor:pointer;text-decoration:underline dotted" title="點一下改單價" onclick="pplExPrice('${dueEsc(e.id)}')">×$${e.price} ✏</span>`:''}</span>
       <span style="font-size:11px;background:${st[2]};color:${st[1]};border-radius:10px;padding:1px 8px">${st[0]}</span>
       <span style="display:inline-flex;gap:4px">${e.status==='pending'?B('處理',`pplExGo()`,'background:#534AB7;color:#fff;border-color:#534AB7'):''}${B('刪除',`adjExDel('${dueEsc(e.id)}','${dueEsc(e.dispId)}')`,'color:#C62828;border-color:#EF9A9A')}</span></div>`;};
   box.innerHTML=names.map(w=>{
     const days=W[w].days,dts=Object.keys(days).sort().reverse();
-    const tot=dts.reduce((a,dt)=>{const t=dayTot(days[dt]);return{qty:a.qty+t.qty,amt:a.amt+t.amt};},{qty:0,amt:0});
+    const tot=dts.reduce((a,dt)=>{const t=dayTot(days[dt],w);return{qty:a.qty+t.qty,amt:a.amt+t.amt,mins:a.mins+(t.mins||0),types:a.types.add(t.type||'piece')};},{qty:0,amt:0,mins:0,types:new Set()});
     const nTodo=dts.reduce((a,dt)=>a+days[dt].rows.filter(r=>r.st.todo).length+days[dt].ex.filter(e=>e.status==='pending').length,0);
     const open=!multi||_pplOpen.has(w)||todoOnly;
     const tag=empIsTemp(w)?'<span style="font-size:11px;color:#E65100;background:#FFF3E0;border-radius:8px;padding:0 6px">臨時工</span>':'<span style="font-size:11px;color:#888">正職</span>';
@@ -4974,15 +4984,15 @@ window.renderPeople=function(){
       ${multi?`<span style="color:#888;width:12px">${open?'▼':'▶'}</span>`:''}<b style="font-size:15px">${dueEsc(w)}</b>${tag}
       ${multi?`<span style="color:#888;font-size:12px">${dts.length} 天</span>`:`<span style="font-size:13px">${ciTxt(days[dts[0]].ci)}</span>`}
       ${nTodo?`<span style="font-size:11px;background:#FFF3E0;color:#E65100;border-radius:8px;padding:0 6px">要處理 ${nTodo}</span>`:''}
-      ${todoOnly?'':`<span style="margin-left:auto;font-size:13px">完成 <b>${tot.qty.toLocaleString()}</b> 支　<b style="color:#2E7D32">${money(tot.amt)}</b></span>`}</div>`;
+      ${todoOnly?'':`<span style="margin-left:auto;font-size:13px">完成 <b>${tot.qty.toLocaleString()}</b> 支　${tot.types.has('hour')?`<span style="font-size:11px;color:#6A1B9A">工時 ${tpHM(tot.mins)}</span> `:''}${tot.types.has('day')&&!tot.types.has('hour')&&tot.types.size===1?'<span style="font-size:11px;color:#6A1B9A">日薪</span> ':''}<b style="color:#2E7D32">${money(tot.amt)}</b></span>`}</div>`;
     if(!open)return`<div class="card" style="padding:0;overflow:hidden;margin-bottom:10px">${head}</div>`;
-    const body=dts.map(dt=>{const dd=days[dt],t=dayTot(dd);
+    const body=dts.map(dt=>{const dd=days[dt],t=dayTot(dd,w);
       const nr=dd.ci&&dd.ci.outNoReport?`<div style="font-size:12px;padding:4px 0;color:#C62828">下班沒回報的原因：${dueEsc(dd.ci.outNoReport.reason||'')}</div>`:'';
       const items=dd.rows.map(rowHtml).join('')+dd.ex.map(exHtml).join('');
-      return`${multi?`<div style="font-size:12px;color:#555;background:#fafafa;margin:6px -14px 0;padding:4px 14px;border-top:1px solid #eee">${fmt(dt)}　${ciTxt(dd.ci)}${todoOnly?'':`　<span style="color:#888">${t.qty} 支 ${money(t.amt)}</span>`}</div>`:''}
+      return`${multi?`<div style="font-size:12px;color:#555;background:#fafafa;margin:6px -14px 0;padding:4px 14px;border-top:1px solid #eee">${fmt(dt)}　${ciTxt(dd.ci)}${todoOnly?'':`　<span style="color:#888">${t.qty} 支 ${payTag(t)}${money(t.amt)}</span>`}</div>`:''}
         ${items||'<div style="color:#aaa;font-size:12px;padding:6px 0">沒有派工</div>'}${nr}`;}).join('');
     return`<div class="card" style="padding:0;overflow:hidden;margin-bottom:10px">${head}<div style="padding:0 14px 6px;font-size:13px">${body}</div></div>`;
-  }).join('')+`<div style="font-size:11px;color:#aaa;margin-top:4px">金額為計件工資（完成數 × 單價，含算額外的另外加做）；臨時工時薪／日薪請看薪資計算。</div>`;
+  }).join('')+`<div style="font-size:11px;color:#aaa;margin-top:4px">金額：正職與計件的臨時工＝完成數 × 單價（含算額外的另外加做）；時薪／日薪的臨時工＝工時 × 時薪（已扣午休）或日薪，回報數量只算訂單進度。實際發薪以薪資單為準。</div>`;
 };
 window.pplConfirm=async function(ids){for(const id of ids){try{await confirmReport(id);}catch(e){console.error(e);}}renderPeople();};
 window.pplConfirmAll=async function(){
@@ -5005,6 +5015,30 @@ window.pplNoRep=async function(ids){
   if(!confirm('確定這張沒做？之後不再提醒。'))return;
   for(const id of ids){try{await db.collection('dispatches').doc(String(id)).update({noReportOk:true});const d=window.DB.dispatches.find(x=>x.id===id);if(d)d.noReportOk=true;}catch(e){toast('更新失敗，請重試');return;}}
   try{renderNoReportAlert();}catch(e){}renderPeople();toast('已標記沒做');
+};
+// 合併卡片：一列有好幾張派工 → 先選要調整哪一張（數量可能分散在不同張）
+window.pplAdjPick=function(ids){
+  const list=ids.map(id=>window.DB.dispatches.find(x=>x.id===id)).filter(Boolean);if(!list.length)return;
+  if(list.length===1)return openAdjust(list[0].id);
+  let el=document.getElementById('ppl-pick');if(!el){el=document.createElement('div');el.id='ppl-pick';document.body.appendChild(el);}
+  const tot=k=>list.reduce((a,d)=>a+(d[k]||0),0);
+  el.innerHTML=`<div style="position:fixed;inset:0;background:rgba(0,0,0,.4);z-index:2000;display:flex;align-items:center;justify-content:center" onclick="if(event.target===this)this.parentNode.innerHTML=''">
+    <div style="background:#fff;border-radius:10px;padding:16px 18px;min-width:380px;max-width:92vw;font-size:13px">
+      <div style="font-size:15px;font-weight:700">${dueEsc(list[0].worker)}　${dueEsc(list[0].orderName||'')} <span style="color:#888;font-weight:400">合併 ${list.length} 張</span></div>
+      <div style="color:#888;font-size:12px;margin:4px 0 8px">員工一次回報合併卡片時，數量會分到這幾張派工。要改哪一張就按那張的「調整」（例如全部改成 0，就每張都改）。</div>
+      ${list.map(d=>`<div style="display:flex;gap:10px;align-items:center;padding:6px 0;border-top:1px solid #eee">
+        <span style="flex:1">${dueEsc(d.orderNo||'')} <span style="color:#888">${dueEsc(d.orderSpec||'')}</span></span>
+        <span>完 <b>${d.doneQty||0}</b>${d.defectQty?`　不良 ${d.defectQty}`:''}${d.shortageQty?`　缺料 ${d.shortageQty}`:''}</span>
+        <button class="btn btn-sm" style="color:#E65100;border-color:#FFB74D" onclick="document.getElementById('ppl-pick').innerHTML='';openAdjust('${dueEsc(d.id)}')">調整</button></div>`).join('')}
+      <div style="display:flex;justify-content:space-between;align-items:center;border-top:1px solid #eee;padding-top:8px;margin-top:2px">
+        <b>合計　完 ${tot('doneQty')}</b><button class="btn btn-sm" onclick="document.getElementById('ppl-pick').innerHTML=''">關閉</button></div>
+    </div></div>`;
+};
+window.pplExPrice=async function(id){
+  const x=(window.DB.extras||[]).find(e=>e.id===id);if(!x)return;
+  const v=prompt(`「${x.name}」${x.qty} 支的單價：`,x.price??'');if(v===null)return;
+  const price=parseFloat(v);if(isNaN(price)||price<0)return alert('請填數字');
+  try{await db.collection('extras').doc(id).update({price});x.price=price;toast('單價已更新');renderPeople();}catch(e){toast('更新失敗，請重試');}
 };
 window.pplExGo=function(){const el=document.getElementById('extra-alert');if(!el)return;window.scrollTo({top:0,behavior:'smooth'});
   const c=el.firstElementChild;if(c){c.style.boxShadow='0 0 0 4px #B39DDB';setTimeout(()=>c.style.boxShadow='',1800);}};
@@ -7375,7 +7409,10 @@ function tpLunchMin(c){if(!c||!c.inTime||!c.outTime)return 0;const cf=WC.conf(c.
 function tpWorkRows(w,date){
   return(window.DB.dispatches||[]).filter(d=>d.worker===w&&d.doneQty>0&&dispWorkDate(d)===date)
     .map(d=>({date,worker:w,name:d.orderName||'',spec:d.orderSpec||'',qty:d.doneQty||0,price:d.itemPrice||0,amount:(d.doneQty||0)*(d.itemPrice||0),
-      step:dStep(d)?`工序${d.step}${d.stepName?' '+d.stepName:''}`:''}));
+      step:dStep(d)?`工序${d.step}${d.stepName?' '+d.stepName:''}`:''}))
+    // 另外加做（算額外的）也算計件
+    .concat((window.DB.extras||[]).filter(x=>x.worker===w&&x.status==='extra'&&x.date===date&&x.qty>0)
+      .map(x=>({date,worker:w,name:`${x.orderName||''}（另外加做：${x.name}）`,spec:x.orderSpec||'',qty:x.qty||0,price:x.price||0,amount:(x.qty||0)*(x.price||0),step:''})));
 }
 function tpCompute(w){
   const doc=TP.doc||{};
@@ -7385,6 +7422,7 @@ function tpCompute(w){
   const cis=(window.DB.checkins||[]).filter(c=>c.worker===w&&c.date>=from&&c.date<=to);
   const dates=new Set(cis.filter(c=>c.inTime&&!c.leave).map(c=>c.date));
   (window.DB.dispatches||[]).forEach(d=>{if(d.worker===w&&d.doneQty>0){const dt=dispWorkDate(d);if(dt>=from&&dt<=to)dates.add(dt);}});
+  (window.DB.extras||[]).forEach(x=>{if(x.worker===w&&x.status==='extra'&&x.date>=from&&x.date<=to)dates.add(x.date);});
   const days=[...dates].sort().map(date=>{
     const c=cis.find(x=>x.date===date&&!x.leave)||null;
     const type=(c&&c.payType)||info.payType||'piece';
@@ -7452,6 +7490,7 @@ window.tpLoad=async function(pd){
   const months=[...new Set([from.slice(0,7),to.slice(0,7)])];
   try{TP.mats=(await MAT.fetchMonths(months))||[];TP.matsKey=pd;}catch(e){TP.mats=[];toast('耗材資料載入失敗');}
   await Promise.all([rsEnsureP('disp',from,to),rsEnsureP('ci',from,to)]);
+  exEnsure(from,to,()=>{if(TP.payday===pd&&TP.ready)tpRender();});
   if(TP.payday!==pd)return;
   TP.ready=true;tpRender();
 };
