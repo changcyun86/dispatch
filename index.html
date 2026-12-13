@@ -103,6 +103,7 @@ textarea{resize:vertical;min-height:70px}
     <button class="nav-tab active" onclick="sw('orders')">訂單管理</button>
     <button class="nav-tab" onclick="sw('dispatch')">派工</button>
     <button class="nav-tab" onclick="sw('daily')">每日記錄</button>
+    <button class="nav-tab" onclick="sw('people')">人員記錄</button>
     <button class="nav-tab" onclick="sw('shipping')">出貨管理</button>
     <button class="nav-tab" onclick="sw('checkin')">打卡記錄</button>
     <button class="nav-tab" onclick="sw('salary')">薪資計算</button>
@@ -406,6 +407,38 @@ textarea{resize:vertical;min-height:70px}
 </div>
 
 <!-- 出貨管理 -->
+<!-- 人員記錄（2026/12）：以員工為主，看每個人做了什麼（派工回報＋另外加做＋打卡），可直接確認、調整、退回、補登 -->
+<div id="pg-people" class="page">
+  <div class="section-hdr"><strong style="font-size:15px">人員記錄</strong></div>
+  <div class="card" style="padding:0.75rem 1.25rem;margin-bottom:0.75rem">
+    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+      <span style="display:inline-flex;border:1px solid #ccc;border-radius:6px;overflow:hidden" id="ppl-rng-btns">
+        <button class="btn btn-sm ppl-rng" data-r="day" style="border:none;border-radius:0" onclick="pplSetRange('day')">當天</button>
+        <button class="btn btn-sm ppl-rng" data-r="week" style="border:none;border-radius:0" onclick="pplSetRange('week')">一週</button>
+        <button class="btn btn-sm ppl-rng" data-r="month" style="border:none;border-radius:0" onclick="pplSetRange('month')">這期薪資</button>
+        <button class="btn btn-sm ppl-rng" data-r="custom" style="border:none;border-radius:0" onclick="pplSetRange('custom')">自訂</button>
+      </span>
+      <button class="btn btn-sm" onclick="pplShift(-1)">◀</button>
+      <input type="date" id="ppl-date" style="font-size:13px;width:auto;margin:0" onchange="renderPeople()">
+      <span id="ppl-custom" style="display:none;align-items:center;gap:6px">
+        <input type="date" id="ppl-from" style="font-size:13px;width:auto;margin:0" onchange="pplCustomChg()">
+        <span>～</span>
+        <input type="date" id="ppl-to" style="font-size:13px;width:auto;margin:0" onchange="pplCustomChg()">
+      </span>
+      <button class="btn btn-sm" onclick="pplShift(1)">▶</button>
+      <span id="ppl-rng-txt" style="font-size:13px;color:#555"></span>
+    </div>
+    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:8px">
+      <span class="kf" data-k="ppl" data-cb="renderPeople()"></span>
+      <select id="ppl-worker" style="font-size:13px;width:auto;margin:0" onchange="renderPeople()"><option value="">全部員工</option></select>
+      <input type="text" id="ppl-kw" placeholder="🔍 搜尋品名" style="font-size:13px;max-width:200px;margin:0" oninput="clearTimeout(window._pplT);window._pplT=setTimeout(renderPeople,250)">
+      <label style="display:inline-flex;align-items:center;gap:4px;margin:0;cursor:pointer;font-size:13px;color:#E65100;font-weight:600"><input type="checkbox" id="ppl-todo" style="width:auto;margin:0" onchange="renderPeople()"> 只看要處理的 <span id="ppl-todo-n"></span></label>
+      <button class="btn btn-sm" id="ppl-confirm-all" style="margin-left:auto;background:#2E7D32;color:#fff;border-color:#2E7D32;display:none" onclick="pplConfirmAll()"></button>
+    </div>
+  </div>
+  <div id="ppl-list"></div>
+</div>
+
 <div id="pg-shipping" class="page">
   <div class="section-hdr">
     <strong style="font-size:15px">出貨管理</strong>
@@ -1385,8 +1418,8 @@ const RS={mode:'loading',HOT_DAYS:7,NEW_DAYS:7,CHUNK:30,
   dirty:new Set(),timer:null,writing:new Set(),hotFrom:''};
 const RS_RENDER={
   orders:()=>{renderOrders();renderDispatchOrders();updateSysInfo();},
-  dispatches:()=>{renderOrders();renderDispatchLog();renderWorkerProgress();renderNoMatAlert();renderDispatchOrders();updateSysInfo();renderNoteAlerts();renderConfirmReports();renderStillList();},
-  checkins:()=>{renderCheckins();renderRepunchAlert();renderWorkerProgress();renderLeaveApproval();renderOrders();renderDispatchOrders();}, // 打卡會影響多日工作是否延續
+  dispatches:()=>{try{renderPeople();}catch(e){console.warn(e);}renderOrders();renderDispatchLog();renderWorkerProgress();renderNoMatAlert();renderDispatchOrders();updateSysInfo();renderNoteAlerts();renderConfirmReports();renderStillList();},
+  checkins:()=>{try{renderPeople();}catch(e){console.warn(e);}renderCheckins();renderRepunchAlert();renderWorkerProgress();renderLeaveApproval();renderOrders();renderDispatchOrders();}, // 打卡會影響多日工作是否延續
   shipments:()=>{renderShipping();}
 };
 function rsTWDate(offsetDays){return toTW(new Date(Date.now()+(offsetDays||0)*864e5).toISOString(),false);}
@@ -4641,7 +4674,7 @@ window.DB.extras=[];
 const EX={src:new Map(),from:''};
 function exMerge(key,snap){const m=new Map();snap.docs.forEach(d=>m.set(d.id,{id:d.id,...d.data()}));EX.src.set(key,m);
   const all=new Map();for(const mm of EX.src.values())for(const [id,x] of mm)all.set(id,x);
-  window.DB.extras=[...all.values()];renderExtraAlert();}
+  window.DB.extras=[...all.values()];renderExtraAlert();try{renderPeople();}catch(e){console.warn(e);}}
 function exListen(scoped){
   if(!scoped){db.collection('extras').onSnapshot(s=>exMerge('all',s),e=>console.warn('extras',e));EX.from='0000';return;}
   EX.from=rsAddDays(rsTWDate(0),-100);
@@ -4803,6 +4836,178 @@ window.exPrice=async function(id,val,inputEl){
   try{await db.collection('extras').doc(id).update({price});x.price=price;}catch(e){toast('更新失敗');return;}
   const sy=window.scrollY;calcSalary();window.scrollTo(0,sy);
 };
+// ══ 人員記錄 ══
+let _pplRange='day';const _pplOpen=new Set();
+function pplRangeOf(){
+  const el=document.getElementById('ppl-date');let d=el&&el.value||twToday();
+  if(_pplRange==='custom'){let f=document.getElementById('ppl-from').value||d,t=document.getElementById('ppl-to').value||f;if(t<f)[f,t]=[t,f];return{from:f,to:t};}
+  if(_pplRange==='day')return{from:d,to:d};
+  if(_pplRange==='week'){const t=new Date(d+'T00:00:00Z'),wd=(t.getUTCDay()+6)%7;const f=rsAddDays(d,-wd);return{from:f,to:rsAddDays(f,6)};}
+  const [y,m]=d.split('-').map(Number);const last=new Date(y,m,0).getDate();
+  return{from:`${y}-${String(m).padStart(2,'0')}-01`,to:`${y}-${String(m).padStart(2,'0')}-${String(last).padStart(2,'0')}`};
+}
+window.pplInit=function(){const el=document.getElementById('ppl-date');if(el&&!el.value)el.value=twToday();kfRender();renderPeople();};
+window.pplSetRange=function(r){
+  if(r==='custom'){const cur=pplRangeOf();const f=document.getElementById('ppl-from'),t=document.getElementById('ppl-to');if(!f.value)f.value=cur.from;if(!t.value)t.value=cur.to;}
+  _pplRange=r;_pplOpen.clear();renderPeople();};
+window.pplCustomChg=function(){const f=document.getElementById('ppl-from'),t=document.getElementById('ppl-to');
+  if(f.value&&t.value&&t.value<f.value)[f.value,t.value]=[t.value,f.value];
+  // 一次最多 92 天，避免讀太多資料
+  if(f.value&&t.value&&rsAddDays(f.value,91)<t.value){t.value=rsAddDays(f.value,91);toast('一次最多查 3 個月');}
+  _pplOpen.clear();renderPeople();};
+window.pplShift=function(n){const el=document.getElementById('ppl-date');const d=el.value||twToday();
+  if(_pplRange==='custom'){const f=document.getElementById('ppl-from'),t=document.getElementById('ppl-to');const {from,to}=pplRangeOf();
+    const len=Math.round((new Date(to)-new Date(from))/864e5)+1;f.value=rsAddDays(from,len*n);t.value=rsAddDays(to,len*n);renderPeople();return;}
+  if(_pplRange==='day')el.value=rsAddDays(d,n);
+  else if(_pplRange==='week')el.value=rsAddDays(d,7*n);
+  else{const [y,m]=d.split('-').map(Number);const t=new Date(Date.UTC(y,m-1+n,1));el.value=t.toISOString().slice(0,10);}
+  renderPeople();};
+window.pplToggle=function(w){_pplOpen.has(w)?_pplOpen.delete(w):_pplOpen.add(w);renderPeople();};
+const pplRep=d=>(d.doneQty||0)+(d.defectQty||0)+(d.shortageQty||0);
+// 一列（同一個人、同一天、同一張合併卡片＝一列）的狀態
+function pplRowState(list,date){
+  const rep=list.reduce((a,d)=>a+pplRep(d),0);
+  const adj=list.some(d=>d.adjustStatus==='待確認');
+  const rej=list.some(d=>d.adjustStatus==='已拒絕');
+  const pend=list.filter(d=>pplRep(d)>0&&(!d.adminConfirmed||d.adjustStatus==='待確認')&&d.adjustStatus!=='已拒絕');
+  const unrep=rep===0&&!list.some(d=>d.groupReportedAt);
+  if(unrep&&list.every(d=>d.noReportOk))return{k:'nodo',t:'沒做',c:'#888',bg:'#f0f0f0'};
+  if(unrep){const past=date<twToday();return{k:past?'unrep':'wait',t:past?'未回報':'還沒回報',c:past?'#C62828':'#888',bg:past?'#FFEBEE':'#f5f5f5',todo:past};}
+  if(rej)return{k:'rej',t:'已退回，等員工重填',c:'#C62828',bg:'#FFEBEE'};
+  if(pend.length)return{k:'pend',t:adj?'調整申請':'待確認',c:adj?'#6A1B9A':'#E65100',bg:adj?'#F3E5F5':'#FFF3E0',todo:true,ids:pend.map(d=>d.id)};
+  return{k:'ok',t:'已確認',c:'#2E7D32',bg:'#E8F5E9'};
+}
+window.renderPeople=function(){
+  const pg=document.getElementById('pg-people');if(!pg||!pg.classList.contains('active'))return;
+  const box=document.getElementById('ppl-list');if(!box)return;
+  document.querySelectorAll('.ppl-rng').forEach(b=>{const on=b.dataset.r===_pplRange;b.style.background=on?'#185FA5':'';b.style.color=on?'#fff':'';});
+  {const cu=_pplRange==='custom';document.getElementById('ppl-custom').style.display=cu?'inline-flex':'none';document.getElementById('ppl-date').style.display=cu?'none':'';}
+  const {from,to}=pplRangeOf();
+  const wd=d=>'日一二三四五六'[new Date(d+'T00:00:00Z').getUTCDay()];
+  const fmt=d=>`${d.slice(5).replace('-','/')}（${wd(d)}）`;
+  document.getElementById('ppl-rng-txt').textContent=from===to?(from===twToday()?'今天':''):`${fmt(from)} ～ ${fmt(to)}`;
+  // 員工選單
+  const wsel=document.getElementById('ppl-worker');
+  if(wsel){const cur=wsel.value;const emps=(window.DB.employees||[]);
+    const html='<option value="">全部員工</option>'+emps.map(w=>`<option value="${dueEsc(w)}"${w===cur?' selected':''}>${dueEsc(w)}</option>`).join('');
+    if(wsel._h!==html){wsel.innerHTML=html;wsel._h=html;}}
+  const okD=rsEnsure('disp',from,to,()=>renderPeople()),okC=rsEnsure('ci',from,to,()=>renderPeople());
+  exEnsure(from,to,()=>renderPeople());
+  if(!okD||!okC){box.innerHTML='<div class="card" style="text-align:center;color:#888">⏳ 載入中...</div>';return;}
+  const fw=wsel?wsel.value:'',kw=(document.getElementById('ppl-kw')?.value||'').trim().toLowerCase();
+  const todoOnly=!!document.getElementById('ppl-todo')?.checked;
+  const inR=d=>d>=from&&d<=to;
+  const wOk=w=>w&&kfOk('ppl',w)&&(!fw||w===fw);
+  const W={};const ws=w=>W[w]=W[w]||{days:{}};const day=(w,dt)=>{const x=ws(w).days;return x[dt]=x[dt]||{rows:[],ex:[],ci:null};};
+  // 派工（合併卡片合成一列）
+  const grp={};
+  window.DB.dispatches.forEach(d=>{const dt=dispWorkDate(d);if(!inR(dt)||!wOk(d.worker))return;
+    if(dt>twToday()&&!pplRep(d))return; // 預約派工（還沒到）不列
+    const k=`${d.worker}|${dt}|${d.isMerged&&d.batchId?d.batchId+'|'+(d.groupName||d.orderName):d.id}`;
+    (grp[k]=grp[k]||{w:d.worker,dt,list:[]}).list.push(d);});
+  Object.values(grp).forEach(g=>{
+    if(kw&&!g.list.some(d=>`${d.orderName||''} ${d.orderSpec||''} ${d.orderNo||''}`.toLowerCase().includes(kw)))return;
+    const st=pplRowState(g.list,g.dt);if(todoOnly&&!st.todo)return;
+    day(g.w,g.dt).rows.push({...g,st});});
+  // 另外加做（算完工的已轉成派工回報，不重複列）
+  (window.DB.extras||[]).forEach(x=>{if(!inR(x.date)||!wOk(x.worker)||x.status==='done')return;
+    if(kw&&!`${x.orderName||''} ${x.orderSpec||''} ${x.name}`.toLowerCase().includes(kw))return;
+    if(todoOnly&&x.status!=='pending')return;
+    day(x.worker,x.date).ex.push(x);});
+  // 打卡（沒篩品名、沒勾只看要處理的時，有打卡但沒派工的人也列出）
+  (window.DB.checkins||[]).forEach(c=>{if(!inR(c.date)||!wOk(c.worker))return;
+    if(!(c.inTime||c.leave||c.outNoReport))return;
+    const has=W[c.worker]&&W[c.worker].days[c.date];
+    if(!has&&(kw||todoOnly))return;
+    day(c.worker,c.date).ci=c;});
+  // 待處理數、全部確認
+  let todoN=0;const confIds=[];
+  Object.values(W).forEach(x=>Object.values(x.days).forEach(dd=>{dd.rows.forEach(r=>{if(r.st.todo)todoN++;if(r.st.k==='pend')confIds.push(...r.st.ids);});dd.ex.forEach(e=>{if(e.status==='pending')todoN++;});}));
+  document.getElementById('ppl-todo-n').textContent=todoN?`（${todoN}）`:'';
+  const cab=document.getElementById('ppl-confirm-all');
+  if(cab){cab.style.display=confIds.length?'':'none';cab.textContent=`全部確認（${confIds.length}）`;cab._ids=confIds;}
+  const order=(window.DB.employees||[]);
+  const names=Object.keys(W).sort((a,b)=>{const ia=order.indexOf(a),ib=order.indexOf(b);return(ia<0?999:ia)-(ib<0?999:ib)||a.localeCompare(b,'zh-Hant');});
+  if(!names.length){box.innerHTML=`<div class="card" style="text-align:center;color:#aaa">${todoOnly?'沒有要處理的項目 👍':'這段期間沒有記錄'}</div>`;return;}
+  const multi=from!==to;
+  const money=n=>'$'+Math.round(n).toLocaleString();
+  const amtRow=r=>r.list.reduce((a,d)=>a+(d.doneQty||0)*(d.itemPrice||0),0);
+  const amtEx=e=>e.status==='extra'?(e.qty||0)*(e.price||0):0;
+  const dayTot=dd=>({qty:dd.rows.reduce((a,r)=>a+r.list.reduce((b,d)=>b+(d.doneQty||0),0),0)+dd.ex.filter(e=>e.status==='extra').reduce((a,e)=>a+(e.qty||0),0),
+    amt:dd.rows.reduce((a,r)=>a+amtRow(r),0)+dd.ex.reduce((a,e)=>a+amtEx(e),0)});
+  const ciTxt=c=>{if(!c)return'<span style="color:#aaa">沒有打卡</span>';
+    if(c.leave&&!c.inTime)return`<span style="color:#6A1B9A">請假${c.leaveType?'（'+dueEsc(c.leaveType)+'）':''}</span>`;
+    return`${dueEsc(c.inTime||'?')} → ${c.outTime?dueEsc(c.outTime):'<span style="color:#C62828">未打下班卡</span>'}`;};
+  const B=(t,fn,c)=>`<button class="btn btn-sm" style="font-size:11px;padding:2px 8px;${c||''}" onclick="${fn}">${t}</button>`;
+  const rowHtml=r=>{const d=r.list[0],st=r.st;
+    const sum=k=>r.list.reduce((a,x)=>a+(x[k]||0),0);
+    const adj=st.t==='調整申請';
+    const q=adj?{d:r.list.reduce((a,x)=>a+(x.pendingDoneQty??x.doneQty??0),0),f:r.list.reduce((a,x)=>a+(x.pendingDefectQty??x.defectQty??0),0),s:r.list.reduce((a,x)=>a+(x.pendingShortageQty??x.shortageQty??0),0)}:{d:sum('doneQty'),f:sum('defectQty'),s:sum('shortageQty')};
+    const ids=r.list.map(x=>x.id),idsJ=dueEsc(JSON.stringify(ids));
+    const name=`${d.fromExtra?'<span style="color:#3C3489">＋ 另外加做（算完工）</span> ':''}${dueEsc(d.orderName||'')}${d.orderSpec?` <span style="color:#888">${dueEsc(d.orderSpec)}</span>`:''}
+      <span style="color:#aaa;font-size:11px">${r.list.length>1?`合併 ${r.list.length} 張`:dueEsc(d.orderNo||'')}</span>${dStep(d)?` <span style="color:#4527A0;font-size:11px">工序${d.step}</span>`:''}`;
+    const qty=st.k==='unrep'||st.k==='wait'||st.k==='nodo'?'':`${adj?'<span style="color:#6A1B9A;font-size:11px">申請改為</span> ':''}完 <b>${q.d}</b>${q.f?`　<span style="color:#C62828">不良 ${q.f}</span>`:''}${q.s?`　<span style="color:#E65100">缺料 ${q.s}</span>`:''}`;
+    const price=d.itemPrice!=null&&qty?`<span style="color:#888;font-size:12px">×$${d.itemPrice}</span>`:'';
+    let act='';
+    if(st.k==='pend')act=B('確認',`pplConfirm(${idsJ})`,'background:#2E7D32;color:#fff;border-color:#2E7D32')+B('調整',`openAdjust('${dueEsc(d.id)}')`,'color:#E65100;border-color:#FFB74D')+B('退回',`pplReject(${idsJ})`,'color:#C62828;border-color:#EF9A9A');
+    else if(st.k==='unrep')act=B('調整（補登）',`openAdjust('${dueEsc(d.id)}')`,'color:#E65100;border-color:#FFB74D')+B('沒做',`pplNoRep(${idsJ})`);
+    else act=B('調整',`openAdjust('${dueEsc(d.id)}')`,'color:#E65100;border-color:#FFB74D');
+    const note=r.list.map(x=>x.workerNote).filter(Boolean)[0];
+    return`<div style="display:flex;gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid #f3f3f3;flex-wrap:wrap">
+      <span style="flex:1;min-width:200px">${name}${note&&!d.fromExtra?`<div style="font-size:11px;color:#888">📝 ${dueEsc(note)}</div>`:''}${st.k==='rej'&&d.adjustRejectReason?`<div style="font-size:11px;color:#C62828">退回原因：${dueEsc(d.adjustRejectReason)}</div>`:''}</span>
+      <span style="white-space:nowrap">${qty} ${price}</span>
+      <span style="font-size:11px;background:${st.bg};color:${st.c};border-radius:10px;padding:1px 8px;white-space:nowrap">${st.t}</span>
+      <span style="display:inline-flex;gap:4px">${act}</span></div>`;};
+  const exHtml=e=>{const st={pending:['待處理','#E65100','#FFF3E0'],extra:['算額外','#2E7D32','#E8F5E9'],rejected:['已退回','#888','#f0f0f0']}[e.status]||['','#888','#fff'];
+    return`<div style="display:flex;gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid #f3f3f3;flex-wrap:wrap">
+      <span style="flex:1;min-width:200px;color:#3C3489">＋ 另外加做：<b>${dueEsc(e.name)}</b> <span style="color:#888;font-size:12px">${dueEsc(e.orderName||'')}${e.orderSpec?' '+dueEsc(e.orderSpec):''}</span></span>
+      <span style="white-space:nowrap">${e.qty} 支 ${e.status==='extra'?`<span style="color:#888;font-size:12px">×$${e.price}</span>`:''}</span>
+      <span style="font-size:11px;background:${st[2]};color:${st[1]};border-radius:10px;padding:1px 8px">${st[0]}</span>
+      <span style="display:inline-flex;gap:4px">${e.status==='pending'?B('處理',`pplExGo()`,'background:#534AB7;color:#fff;border-color:#534AB7'):''}${B('刪除',`adjExDel('${dueEsc(e.id)}','${dueEsc(e.dispId)}')`,'color:#C62828;border-color:#EF9A9A')}</span></div>`;};
+  box.innerHTML=names.map(w=>{
+    const days=W[w].days,dts=Object.keys(days).sort().reverse();
+    const tot=dts.reduce((a,dt)=>{const t=dayTot(days[dt]);return{qty:a.qty+t.qty,amt:a.amt+t.amt};},{qty:0,amt:0});
+    const nTodo=dts.reduce((a,dt)=>a+days[dt].rows.filter(r=>r.st.todo).length+days[dt].ex.filter(e=>e.status==='pending').length,0);
+    const open=!multi||_pplOpen.has(w)||todoOnly;
+    const tag=empIsTemp(w)?'<span style="font-size:11px;color:#E65100;background:#FFF3E0;border-radius:8px;padding:0 6px">臨時工</span>':'<span style="font-size:11px;color:#888">正職</span>';
+    const head=`<div ${multi?`onclick="pplToggle('${dueEsc(w)}')" style="cursor:pointer;`:'style="'}background:#f7f7f7;padding:8px 14px;display:flex;gap:10px;align-items:baseline;flex-wrap:wrap">
+      ${multi?`<span style="color:#888;width:12px">${open?'▼':'▶'}</span>`:''}<b style="font-size:15px">${dueEsc(w)}</b>${tag}
+      ${multi?`<span style="color:#888;font-size:12px">${dts.length} 天</span>`:`<span style="font-size:13px">${ciTxt(days[dts[0]].ci)}</span>`}
+      ${nTodo?`<span style="font-size:11px;background:#FFF3E0;color:#E65100;border-radius:8px;padding:0 6px">要處理 ${nTodo}</span>`:''}
+      ${todoOnly?'':`<span style="margin-left:auto;font-size:13px">完成 <b>${tot.qty.toLocaleString()}</b> 支　<b style="color:#2E7D32">${money(tot.amt)}</b></span>`}</div>`;
+    if(!open)return`<div class="card" style="padding:0;overflow:hidden;margin-bottom:10px">${head}</div>`;
+    const body=dts.map(dt=>{const dd=days[dt],t=dayTot(dd);
+      const nr=dd.ci&&dd.ci.outNoReport?`<div style="font-size:12px;padding:4px 0;color:#C62828">下班沒回報的原因：${dueEsc(dd.ci.outNoReport.reason||'')}</div>`:'';
+      const items=dd.rows.map(rowHtml).join('')+dd.ex.map(exHtml).join('');
+      return`${multi?`<div style="font-size:12px;color:#555;background:#fafafa;margin:6px -14px 0;padding:4px 14px;border-top:1px solid #eee">${fmt(dt)}　${ciTxt(dd.ci)}${todoOnly?'':`　<span style="color:#888">${t.qty} 支 ${money(t.amt)}</span>`}</div>`:''}
+        ${items||'<div style="color:#aaa;font-size:12px;padding:6px 0">沒有派工</div>'}${nr}`;}).join('');
+    return`<div class="card" style="padding:0;overflow:hidden;margin-bottom:10px">${head}<div style="padding:0 14px 6px;font-size:13px">${body}</div></div>`;
+  }).join('')+`<div style="font-size:11px;color:#aaa;margin-top:4px">金額為計件工資（完成數 × 單價，含算額外的另外加做）；臨時工時薪／日薪請看薪資計算。</div>`;
+};
+window.pplConfirm=async function(ids){for(const id of ids){try{await confirmReport(id);}catch(e){console.error(e);}}renderPeople();};
+window.pplConfirmAll=async function(){
+  const ids=(document.getElementById('ppl-confirm-all')||{})._ids||[];if(!ids.length)return;
+  if(!confirm(`確認目前列出的 ${ids.length} 筆回報？`))return;
+  for(const id of ids){try{await confirmReport(id);}catch(e){console.error(e);}}
+  toast(`已確認 ${ids.length} 筆`);renderPeople();
+};
+window.pplReject=async function(ids){
+  const list=ids.map(id=>window.DB.dispatches.find(x=>x.id===id)).filter(d=>d&&pplRep(d)>0);if(!list.length)return;
+  const reason=prompt(`退回原因（員工會看到）：\n${list[0].worker} — ${list[0].orderName}`);if(reason===null)return;
+  setSS('syncing');
+  try{for(const d of list){const isAdj=d.adjustStatus==='待確認';
+    await db.collection('dispatches').doc(String(d.id)).update({adminConfirmed:false,adjustStatus:'已拒絕',adjustRejectReason:reason||'管理員退回，請重新填寫',
+      rejectedAt:new Date().toISOString(),rejectedBy:confirmerName(),needConfirm:false,...(isAdj?{pendingDoneQty:null,pendingDefectQty:null,pendingShortageQty:null}:{})});}
+    setSS('ok');toast(`已退回，${list[0].worker} 的手機會顯示原因`);}
+  catch(e){setSS('err');toast('操作失敗');}
+};
+window.pplNoRep=async function(ids){
+  if(!confirm('確定這張沒做？之後不再提醒。'))return;
+  for(const id of ids){try{await db.collection('dispatches').doc(String(id)).update({noReportOk:true});const d=window.DB.dispatches.find(x=>x.id===id);if(d)d.noReportOk=true;}catch(e){toast('更新失敗，請重試');return;}}
+  try{renderNoReportAlert();}catch(e){}renderPeople();toast('已標記沒做');
+};
+window.pplExGo=function(){const el=document.getElementById('extra-alert');if(!el)return;window.scrollTo({top:0,behavior:'smooth'});
+  const c=el.firstElementChild;if(c){c.style.boxShadow='0 0 0 4px #B39DDB';setTimeout(()=>c.style.boxShadow='',1800);}};
 function renderRepunchAlert(){
   const el=document.getElementById('repunch-alert');if(!el)return;
   const list=(window.DB.checkins||[]).filter(c=>c.repunchOpen&&(c.repunches||[]).length).sort((a,b)=>(b.date||'').localeCompare(a.date||''));
@@ -8585,7 +8790,7 @@ window.sw=function(p){
   document.querySelectorAll('.page').forEach(x=>x.classList.remove('active'));
   document.querySelectorAll('.nav-tab').forEach(x=>x.classList.remove('active'));
   document.getElementById('pg-'+p).classList.add('active');
-  ['orders','dispatch','daily','shipping','checkin','salary','payslip','materials','prod','settings'].forEach((t,i)=>document.querySelectorAll('.nav-tab')[i].classList[t===p?'add':'remove']('active'));
+  ['orders','dispatch','daily','people','shipping','checkin','salary','payslip','materials','prod','settings'].forEach((t,i)=>document.querySelectorAll('.nav-tab')[i].classList[t===p?'add':'remove']('active'));
   if(p==='dispatch'){renderDispatchOrders();renderDispatchWorkers();initDispatchForm();}
   if(p==='salary'){initSalDates();renderSalaryWorkers();}
   if(p==='checkin'){renderCIWorkers();setCIDateRange('today');renderLeaveApproval();}
@@ -8595,6 +8800,7 @@ window.sw=function(p){
     window._matAdminUI=MAT.mount(document.getElementById('mat-admin-root'),{mode:'admin',by:()=>'管理者',employees:()=>window.DB.employees,toast});
   }
   if(p==='daily'){initDailyReport();renderNoteAlerts();renderConfirmReports();}
+  if(p==='people')pplInit();
   if(p==='shipping'){renderShipping();}
   if(p==='prod')prodOpen();
 }
