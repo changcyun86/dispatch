@@ -409,7 +409,7 @@ window._tempNames=new Set();
 db.collection('system').doc('employeeInfo').onSnapshot(s=>{const b=(s.exists&&s.data().byName)||{};window._tempNames=new Set(Object.keys(b).filter(k=>b[k]&&b[k].temp));applyPriceVis();},()=>{});
 // 管理員設定臨時工看不到單價 → body 加 no-price，所有 .pcol（單價、工資）隱藏
 function applyPriceVis(){try{document.body.classList.toggle('no-price',!!(window._tempHidePrice&&currentWorker&&window._tempNames&&window._tempNames.has(currentWorker)));}catch(e){}}
-db.collection('system').doc('workerFlow').onSnapshot(s=>{window._tempHidePrice=!!(s.exists&&s.data().tempHidePrice);window._exNames=(s.exists&&s.data().extraNames)||{};applyPriceVis();const v=!(s.exists&&s.data().oneByOne===false);if(v!==window._oneByOne){window._oneByOne=v;try{if(currentWorker)renderWorkerMain();}catch(e){}}},()=>{});
+db.collection('system').doc('workerFlow').onSnapshot(s=>{window._tempHidePrice=!!(s.exists&&s.data().tempHidePrice);window._exNames=(s.exists&&s.data().extraNames)||{};window._autoTemp=(s.exists&&s.data().autoTemp)||null;applyPriceVis();const v=!(s.exists&&s.data().oneByOne===false);if(v!==window._oneByOne){window._oneByOne=v;try{if(currentWorker)renderWorkerMain();}catch(e){}}},()=>{});
 function annEsc(t){return String(t||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
 function myAnnouncements(){
   if(!currentWorker)return[];
@@ -1222,6 +1222,33 @@ window.outReasonGo=function(){
   document.getElementById('out-reason-ov')?.remove();
   doCheckin('out',{reason:r,items:u.groups.map(g=>({ids:g.map(d=>String(d.id)),name:g[0].groupName||g[0].orderName||'',spec:g[0].orderSpec||''}))});
 };
+// ── 臨時工打卡自動派工（2026/12）：管理端在派工頁設定一個品項（system/workerFlow.autoTemp），
+// 臨時工打上班卡時自動把這個品項「還沒做完的訂單」全部派給他（大家一起做完剩餘，多張合併成一張卡片）。
+// 管理端「補派給已打卡的人」與員工端打卡共用同一套產生方式；文件編號固定（AT-日期-員工-訂單），重複執行不會重複派。
+function atBuildDocs(A,w,date,orders,haveIds,nowIso){
+  const os=orders.filter(o=>!o.closed&&(o.name||'')===A.name&&(o.spec||'')===(A.spec||'')&&!haveIds.has(String(o.id))
+    &&(o.qty||0)-((o.done||0)+(o.defect||0)+(o.shortage||0))>0).sort((a,b)=>(a.date||'').localeCompare(b.date||''));
+  const merged=os.length>1;
+  return os.map(o=>({id:`AT-${date}-${w}-${o.id}`,isMerged:merged,isReDispatch:(o.done||0)+(o.defect||0)+(o.shortage||0)>0,
+    orderId:o.id,orderName:o.name,orderSpec:o.spec||'',orderNo:o.orderno||'',itemPrice:o.price||0,worker:w,
+    assignQty:Math.max(0,(o.qty||0)-((o.done||0)+(o.defect||0)+(o.shortage||0))),qtyMode:'left',
+    batchId:`AT-${date}-${w}`,groupName:merged?o.name:'',doneQty:0,defectQty:0,shortageQty:0,
+    note:'',effectiveDate:date,sequence:null,status:'待完成',createdAt:nowIso,autoTemp:true,...(A.freeOrder?{freeOrder:true}:{})}));
+}
+async function autoTempDispatch(w,date){
+  const A=window._autoTemp;if(!A||!A.on||!A.name||!window._tempNames.has(w))return 0;
+  const snap=await db.collection('orders').where('name','==',A.name).get();
+  const orders=snap.docs.map(d=>({id:d.id,...d.data()}));
+  const have=new Set(dispatches.filter(d=>d.worker===w&&(d.effectiveDate||toTW(d.createdAt,false))===date).map(d=>String(d.orderId)));
+  const docs=atBuildDocs(A,w,date,orders,have,new Date().toISOString());
+  for(const d of docs){
+    const ref=db.collection('dispatches').doc(d.id);
+    const ex=await ref.get();if(ex.exists)continue; // 重複打卡或管理端已補派
+    await ref.set(d);
+  }
+  if(docs.length)toast(`📋 已自動派工：${A.name}${A.spec?' '+A.spec:''} / Đã giao việc`);
+  return docs.length;
+}
 async function _doCheckin(type,opt){
   if(!currentWorker)return;
   if(!_ciReady){toast(SCOPE_WAIT_MSG);return;}
@@ -1322,6 +1349,8 @@ async function _doCheckin(type,opt){
       const ciData={worker:currentWorker,date:today,inTime:timeStr,inLat:lat,inLng:lng,inDist:distRound,outTime:null,outLat:null,outLng:null,outDist:null,...(SHARED?{sharedDevice:true}:{})};
       if(keep)await db.collection('checkins').doc(id).set(ciData,{merge:true});else await db.collection('checkins').doc(id).set(ciData);
       setSS('ok');toast(`✅ 上班打卡 ${timeStr}（距工廠 ${distRound} 公尺）/ Vào ca ${timeStr} ✓`);
+      // 臨時工：管理端有設定自動派工品項 → 打卡後自動派
+      try{await autoTempDispatch(currentWorker,today);}catch(e){console.warn('autoTemp',e);}
       if(SHARED)sharedAfterCheckin();
     }else{
       // 只更新下班欄位（不用手機上的舊資料整筆覆蓋，避免蓋掉回報時寫入的欄位）；outManual 標記為員工親自按的

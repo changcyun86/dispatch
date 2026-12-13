@@ -328,6 +328,7 @@ textarea{resize:vertical;min-height:70px}
 <!-- 派工 -->
 <div id="pg-dispatch" class="page">
   <div class="section-hdr"><strong style="font-size:15px">派工作業</strong></div>
+  <div id="at-card"></div>
   <!-- 搜尋框：獨立存在，不在任何會重新渲染的容器內 -->
   <div class="card" style="padding:0.75rem 1.25rem;margin-bottom:0.75rem">
     <div style="display:flex;align-items:center;gap:8px">
@@ -1417,7 +1418,7 @@ const RS={mode:'loading',HOT_DAYS:7,NEW_DAYS:7,CHUNK:30,
   closedAt:0,
   dirty:new Set(),timer:null,writing:new Set(),hotFrom:''};
 const RS_RENDER={
-  orders:()=>{renderOrders();renderDispatchOrders();updateSysInfo();},
+  orders:()=>{try{renderAutoTemp();}catch(e){}renderOrders();renderDispatchOrders();updateSysInfo();},
   dispatches:()=>{try{renderPeople();}catch(e){console.warn(e);}renderOrders();renderDispatchLog();renderWorkerProgress();renderNoMatAlert();renderDispatchOrders();updateSysInfo();renderNoteAlerts();renderConfirmReports();renderStillList();},
   checkins:()=>{try{renderPeople();}catch(e){console.warn(e);}renderCheckins();renderRepunchAlert();renderWorkerProgress();renderLeaveApproval();renderOrders();renderDispatchOrders();}, // 打卡會影響多日工作是否延續
   shipments:()=>{renderShipping();}
@@ -4609,10 +4610,15 @@ function renderNoReportAlert(){
   const el=document.getElementById('noreport-alert');if(!el)return;
   const L=noReportList();
   if(!L.length){el.innerHTML='';return;}
-  el.innerHTML=`<div style="background:#FFF3E0;border:1px solid #FFB74D;border-radius:8px;padding:8px 12px;margin-bottom:12px;font-size:13px">
-    <div style="font-weight:700;color:#E65100;margin-bottom:4px">⚠ 訂單已做完，但有人沒回報（${L.length}）</div>
-    <div style="font-size:12px;color:#888;margin-bottom:6px">其他人回報已達訂單數量，這些人的工單已自動結束、不能再回報。請確認是真的沒做，還是別人多報了（用「調整」移數量）。</div>
-    ${L.map(d=>{const o=window.DB.orders.find(x=>x.id===d.orderId)||{};
+  // 2026/12：預設只顯示一行，點了才展開清單
+  const open=!!window._nrOpen;
+  el.innerHTML=`<div style="background:#FFF3E0;border:1px solid #FFB74D;border-radius:8px;padding:6px 12px;margin-bottom:12px;font-size:13px">
+    <div style="display:flex;align-items:center;gap:8px;cursor:pointer" onclick="window._nrOpen=!window._nrOpen;renderNoReportAlert()">
+      <span style="color:#E65100">${open?'▼':'▶'}</span><span style="color:#E65100;font-weight:600">有 ${L.length} 筆派工沒回報，訂單已被其他人做完</span>
+      <span style="color:#888;font-size:12px">${open?'收起':'點開查看'}</span>
+      ${open?`<button class="btn btn-sm" style="margin-left:auto" onclick="event.stopPropagation();nrAllOk()">全部確認沒問題</button>`:''}</div>
+    ${!open?'':`<div style="font-size:12px;color:#888;margin:4px 0 6px">這些人的工單已自動結束、不能再回報。真的沒做就按「確認沒問題」；是別人多報了就用「調整」移數量。</div>`}
+    ${!open?'':L.map(d=>{const o=window.DB.orders.find(x=>x.id===d.orderId)||{};
       const others=window.DB.dispatches.filter(x=>x.orderId===d.orderId&&x.worker!==d.worker&&dStep(x)===dStep(d)&&(x.doneQty||0)>0).map(x=>`${x.worker} ${x.doneQty}`).join('、');
       return`<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:4px 0;border-top:1px dashed #FFCC80">
         <b>${dueEsc(d.worker)}</b><span>${dispWorkDate(d).slice(5).replace('-','/')}</span>
@@ -4622,6 +4628,12 @@ function renderNoReportAlert(){
         <button class="btn btn-sm" onclick="noReportOk('${d.id}')">確認沒問題</button></span></div>`;}).join('')}
   </div>`;
 }
+window.nrAllOk=async function(){
+  const L=noReportList();if(!L.length)return;
+  if(!confirm(`這 ${L.length} 筆全部確認沒問題（真的沒做）？之後不再提醒。`))return;
+  for(const d of L){try{await db.collection('dispatches').doc(String(d.id)).update({noReportOk:true});d.noReportOk=true;}catch(e){toast('更新失敗，請重試');break;}}
+  renderNoReportAlert();try{renderPeople();}catch(e){}toast('已全部確認');
+};
 // ══ 員工按「沒有料了」（2026/12）══════════════════════════════════════
 // 大家一起做的單，系統記錄還沒做完、員工說沒料了 → 多半是有人沒回報（例如昨天的人）。
 // 列出：誰按的、這張單還差多少、還沒回報的人（可直接「調整」幫他補登）、強制完成、知道了。員工端不會因此解鎖。
@@ -5042,6 +5054,73 @@ window.pplExPrice=async function(id){
 };
 window.pplExGo=function(){const el=document.getElementById('extra-alert');if(!el)return;window.scrollTo({top:0,behavior:'smooth'});
   const c=el.firstElementChild;if(c){c.style.boxShadow='0 0 0 4px #B39DDB';setTimeout(()=>c.style.boxShadow='',1800);}};
+// ── 臨時工打卡自動派工（2026/12）：管理端在派工頁設定一個品項（system/workerFlow.autoTemp），
+// 臨時工打上班卡時自動把這個品項「還沒做完的訂單」全部派給他（大家一起做完剩餘，多張合併成一張卡片）。
+// 管理端「補派給已打卡的人」與員工端打卡共用同一套產生方式；文件編號固定（AT-日期-員工-訂單），重複執行不會重複派。
+function atBuildDocs(A,w,date,orders,haveIds,nowIso){
+  const os=orders.filter(o=>!o.closed&&(o.name||'')===A.name&&(o.spec||'')===(A.spec||'')&&!haveIds.has(String(o.id))
+    &&(o.qty||0)-((o.done||0)+(o.defect||0)+(o.shortage||0))>0).sort((a,b)=>(a.date||'').localeCompare(b.date||''));
+  const merged=os.length>1;
+  return os.map(o=>({id:`AT-${date}-${w}-${o.id}`,isMerged:merged,isReDispatch:(o.done||0)+(o.defect||0)+(o.shortage||0)>0,
+    orderId:o.id,orderName:o.name,orderSpec:o.spec||'',orderNo:o.orderno||'',itemPrice:o.price||0,worker:w,
+    assignQty:Math.max(0,(o.qty||0)-((o.done||0)+(o.defect||0)+(o.shortage||0))),qtyMode:'left',
+    batchId:`AT-${date}-${w}`,groupName:merged?o.name:'',doneQty:0,defectQty:0,shortageQty:0,
+    note:'',effectiveDate:date,sequence:null,status:'待完成',createdAt:nowIso,autoTemp:true,...(A.freeOrder?{freeOrder:true}:{})}));
+}
+
+function atLeft(o){return Math.max(0,(o.qty||0)-((o.done||0)+(o.defect||0)+(o.shortage||0)));}
+// 可選的品項：還沒做完、沒有分工序的訂單，依品名＋規格合併
+function atProducts(){
+  const m=new Map();
+  (window.DB.orders||[]).forEach(o=>{if(o.closed||!atLeft(o)||orderSteps(o)||(o.name||'').trim()===DRINK_NAME)return;
+    const k=`${o.name||''}||${o.spec||''}`;const x=m.get(k)||{k,name:o.name||'',spec:o.spec||'',n:0,left:0};x.n++;x.left+=atLeft(o);m.set(k,x);});
+  return[...m.values()].sort((a,b)=>(a.name+a.spec).localeCompare(b.name+b.spec,'zh-Hant',{numeric:true}));
+}
+window.renderAutoTemp=function(){
+  const el=document.getElementById('at-card');if(!el)return;
+  const A=window.WF_AT&&window.WF_AT.on?window.WF_AT:null;
+  const ps=atProducts();
+  const cur=A?ps.find(x=>x.name===A.name&&x.spec===(A.spec||'')):null;
+  const keep=document.getElementById('at-sel')?.value;
+  const opts=`<option value="">${A?'更換品項…':'選擇品項…'}</option>`+ps.map(x=>`<option value="${dueEsc(x.k)}"${keep===x.k?' selected':''}>${dueEsc(x.name)}${x.spec?' '+dueEsc(x.spec):''}（${x.n} 張，剩 ${x.left.toLocaleString()}）</option>`).join('');
+  el.innerHTML=`<div class="card" style="padding:0.6rem 1.25rem;margin-bottom:0.75rem;border:1.5px solid ${A?'#AB47BC':'#e0e0e0'};background:${A?'#FAF5FC':'#fff'}">
+    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:13px">
+      <b style="color:#6A1B9A">🤖 臨時工打卡自動派工</b>
+      ${A?`<span>目前：<b>${dueEsc(A.name)}${A.spec?' '+dueEsc(A.spec):''}</b>${cur?`　<span style="color:#888">${cur.n} 張未完成，剩 ${cur.left.toLocaleString()}</span>`:'　<span style="color:#C62828;font-weight:600">⚠ 這個品項的訂單都做完了，打卡不會派到工單，請更換品項</span>'}</span>`
+        :'<span style="color:#888">未開啟：臨時工打上班卡時不會自動派工</span>'}
+      <span style="margin-left:auto;display:inline-flex;gap:6px;align-items:center">
+        <select id="at-sel" style="font-size:13px;width:auto;max-width:340px;margin:0">${opts}</select>
+        <button class="btn btn-sm" style="background:#6A1B9A;color:#fff;border-color:#6A1B9A" onclick="atSave()">${A?'更換':'開啟'}</button>
+        ${A?`<button class="btn btn-sm" onclick="atOff()">關閉</button>`:''}
+      </span></div>
+    <div style="font-size:11px;color:#888;margin-top:4px">開啟後一直有效，直到你更換或關閉。臨時工打上班卡時，自動把這個品項還沒做完的訂單派給他（大家一起做完剩餘；多張會合併成一張卡片，做完一張接下一張）。有分工序的品項請手動派。</div>
+  </div>`;
+};
+window.atSave=async function(){
+  const k=document.getElementById('at-sel')?.value;if(!k)return alert('請先選擇品項');
+  const x=atProducts().find(p=>p.k===k);if(!x)return alert('找不到這個品項，請重新整理');
+  const prod=lookupProductBySpec(x.name,x.spec)||{};
+  const A={on:true,name:x.name,spec:x.spec,freeOrder:!!prod.freeOrder,setAt:new Date().toISOString(),by:confirmerName()};
+  try{await db.collection('system').doc('workerFlow').set({autoTemp:A},{merge:true});window.WF_AT=A;}catch(e){return toast('儲存失敗，請重試');}
+  toast(`已設定：臨時工打卡自動派「${x.name}${x.spec?' '+x.spec:''}」`);renderAutoTemp();
+  // 今天已經打過上班卡的臨時工：問要不要補派
+  const today=twToday();
+  const ws=[...new Set((window.DB.checkins||[]).filter(c=>c.date===today&&c.inTime&&!c.outTime&&!c.leave&&empIsTemp(c.worker)).map(c=>c.worker))];
+  if(!ws.length)return;
+  if(!rsGuard(window.DB.orders.filter(o=>o.name===x.name&&(o.spec||'')===x.spec).map(o=>o.id),false,()=>{}))return;
+  if(!confirm(`今天已有 ${ws.length} 位臨時工打卡（${ws.join('、')}），要一起把「${x.name}${x.spec?' '+x.spec:''}」派給他們嗎？`))return;
+  const now=new Date().toISOString();let n=0;
+  for(const w of ws){
+    const have=new Set(window.DB.dispatches.filter(d=>d.worker===w&&dispWorkDate(d)===today).map(d=>String(d.orderId)));
+    for(const d of atBuildDocs(A,w,today,window.DB.orders,have,now)){await saveDispatch(d);if(!window.DB.dispatches.some(z=>z.id===d.id))window.DB.dispatches.push(d);n++;}
+  }
+  renderDispatchLog();toast(n?`已補派給 ${ws.length} 人`:'他們今天都已經有這個品項的工單了');
+};
+window.atOff=async function(){
+  if(!confirm('關閉臨時工打卡自動派工？'))return;
+  try{await db.collection('system').doc('workerFlow').set({autoTemp:{on:false}},{merge:true});window.WF_AT={on:false};}catch(e){return toast('儲存失敗，請重試');}
+  toast('已關閉');renderAutoTemp();
+};
 function renderRepunchAlert(){
   const el=document.getElementById('repunch-alert');if(!el)return;
   const list=(window.DB.checkins||[]).filter(c=>c.repunchOpen&&(c.repunches||[]).length).sort((a,b)=>(b.date||'').localeCompare(a.date||''));
@@ -5963,7 +6042,7 @@ window.deletePartLeave=async function(worker,date,id){
 };
 // ══ 員工一次只看一張工單（2026/12）：system/workerFlow {oneByOne}，沒有這份文件＝開啟 ══
 window.WF={oneByOne:true};
-db.collection('system').doc('workerFlow').onSnapshot(s=>{WF.oneByOne=!(s.exists&&s.data().oneByOne===false);window.WF_EXN=(s.exists&&s.data().extraNames)||{};const el=document.getElementById('wf-one');if(el)el.checked=WF.oneByOne;
+db.collection('system').doc('workerFlow').onSnapshot(s=>{WF.oneByOne=!(s.exists&&s.data().oneByOne===false);window.WF_EXN=(s.exists&&s.data().extraNames)||{};window.WF_AT=(s.exists&&s.data().autoTemp)||null;try{renderAutoTemp();}catch(e){}const el=document.getElementById('wf-one');if(el)el.checked=WF.oneByOne;
   WF.tempHidePrice=!!(s.exists&&s.data().tempHidePrice);const tp=document.getElementById('wf-tprice');if(tp)tp.checked=!WF.tempHidePrice;},e=>console.warn('workerFlow',e));
 // 臨時工看不看得到加工單價（system/workerFlow.tempHidePrice；沒設定＝看得到）
 // ══ 共用裝置登記（2026/12）══════════════════════════════════════════
@@ -8830,7 +8909,7 @@ window.sw=function(p){
   document.querySelectorAll('.nav-tab').forEach(x=>x.classList.remove('active'));
   document.getElementById('pg-'+p).classList.add('active');
   ['orders','dispatch','daily','people','shipping','checkin','salary','payslip','materials','prod','settings'].forEach((t,i)=>document.querySelectorAll('.nav-tab')[i].classList[t===p?'add':'remove']('active'));
-  if(p==='dispatch'){renderDispatchOrders();renderDispatchWorkers();initDispatchForm();}
+  if(p==='dispatch'){renderAutoTemp();renderDispatchOrders();renderDispatchWorkers();initDispatchForm();}
   if(p==='salary'){initSalDates();renderSalaryWorkers();}
   if(p==='checkin'){renderCIWorkers();setCIDateRange('today');renderLeaveApproval();}
   if(p==='settings'){rcInitUI();ldRenderStatus();renderSettingsEmps();renderProducts();updateSysInfo();renderMatSettings(true);renderEmpInfo();}
