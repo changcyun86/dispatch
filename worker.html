@@ -3015,7 +3015,7 @@ function extraBtnHtml(list){
   const d=list&&list[0];if(!d)return'';
   const ids=new Set(list.map(x=>String(x.id)));
   const today=toTW(new Date().toISOString(),false);
-  const mine=(window._myExtras||[]).filter(x=>ids.has(String(x.dispId))&&x.date===today&&x.status!=='rejected');
+  const mine=(window._myExtras||[]).filter(x=>ids.has(String(x.dispId))&&x.date===today&&x.status!=='rejected'&&x.status!=='deleted');
   const st={pending:'待管理員確認 / Chờ xác nhận',extra:'已確認 / Đã xác nhận',done:'已確認 / Đã xác nhận'};
   return`${mine.length?`<div style="margin-top:8px;font-size:12px;color:#3C3489;background:#EEEDFE;border-radius:8px;padding:6px 10px">${mine.map(x=>`＋ ${exEsc(x.name)} ${x.qty} 支　<span style="color:#7F77DD">${st[x.status]||''}</span>`).join('<br>')}</div>`:''}
     <div style="text-align:center;margin-top:10px"><span style="color:#534AB7;font-size:13px;cursor:pointer;padding:6px" onclick="exOpen('${exEsc(d.id)}')">＋ 另外加做別的 / Làm thêm việc khác</span></div>`;
@@ -3072,7 +3072,7 @@ function renderExtrasHist(){
   const box=document.getElementById('history-extras');if(!box)return;
   if(!currentWorker||!hasTodayAccess()){box.innerHTML='';return;}
   const{from,to}=getPayPeriod(historyOffset);
-  const list=(window._myExtras||[]).filter(x=>x.date>=from&&x.date<=to).sort((a,b)=>(b.at||'').localeCompare(a.at||''));
+  const list=(window._myExtras||[]).filter(x=>x.date>=from&&x.date<=to&&x.status!=='deleted').sort((a,b)=>(b.at||'').localeCompare(a.at||''));
   if(!list.length){box.innerHTML='';return;}
   const st={pending:['待確認 / Chờ xác nhận','#E65100','#FFF3E0'],extra:['已確認 / Đã xác nhận','#2E7D32','#E8F5E9'],done:['已計入完工 / Tính vào hoàn thành','#2E7D32','#E8F5E9'],rejected:['已退回 / Bị trả lại','#C62828','#FFEBEE']};
   const earn=list.filter(x=>x.status==='extra').reduce((a,x)=>a+(x.qty||0)*(x.price||0),0);

@@ -4768,20 +4768,98 @@ window.exConfirm=async function(id){
   _exBusyA=false;if(!okk)return;
   renderExtraAlert();toast(mode==='done'?'已算進訂單完工':'已確認（額外加做）');
 };
+// ── 修改記錄 ──
+function adjLogPush(d,from,to,reason){
+  const e={at:new Date().toISOString(),by:confirmerName(),from,to,...(reason?{reason}:{})};
+  // 第一次有記錄、之前被改過（只有 adminAdj）→ 先把那次補成一筆
+  if(!Array.isArray(d.adjLog)){d.adjLog=[];const a=d.adminAdj;if(a&&a.from&&a.to)d.adjLog.push({at:a.at||'',by:a.by||'',from:a.from,to:a.to,legacy:true});}
+  d.adjLog.push(e);
+}
+function adjLogOf(d){
+  if(Array.isArray(d.adjLog)&&d.adjLog.length)return d.adjLog;
+  const a=d.adminAdj;return a&&a.from&&a.to?[{at:a.at||'',by:a.by||'',from:a.from,to:a.to,legacy:true}]:[];
+}
+function adjQtyTxt(q){return`完 ${q.done||0}${q.def?` 不良 ${q.def}`:''}${q.sho?` 缺料 ${q.sho}`:''}`;}
+// list：一列的派工（合併卡片多張）；compact：人員記錄用的精簡版
+function adjLogHtml(list,compact){
+  const rows=[];list.forEach(d=>adjLogOf(d).forEach(e=>rows.push({e,d})));
+  if(!rows.length)return'';
+  rows.sort((a,b)=>(a.e.at||'').localeCompare(b.e.at||''));
+  const multi=list.length>1;
+  const line=({e,d})=>`${e.at?toTW(e.at,true).slice(5):''}　${dueEsc(e.by&&e.by!=='未命名'?e.by:'管理員')}：${multi?`<span style="color:#888">${dueEsc(d.orderNo||'')}</span> `:''}${e.legacy?'員工原報 ':''}${adjQtyTxt(e.from)} → ${adjQtyTxt(e.to)}${e.reason?`　<span style="color:#555">原因：${dueEsc(e.reason)}</span>`:''}`;
+  if(compact)return`<div style="font-size:11px;color:#6A1B9A;background:#F3E5F5;border-radius:6px;padding:3px 8px;margin-top:3px">${rows.map(r=>'✏ '+line(r)).join('<br>')}</div>`;
+  return`<div style="font-size:12px;background:#F3E5F5;border-radius:6px;padding:6px 10px;margin-top:8px;color:#4A148C"><b>修改記錄</b><br>${rows.map(line).join('<br>')}</div>`;
+}
+// ── 改成另外加做：員工把別的工作報成完成數 → 一步移過去（完成數扣回、另外加做新增、留記錄）──
+function adjGroupOf(d){return d.isMerged&&d.batchId?window.DB.dispatches.filter(x=>x.batchId===d.batchId&&x.worker===d.worker):[d];}
+window.adjConvert=async function(did){
+  const d=window.DB.dispatches.find(x=>x.id===did);if(!d||_exBusyA)return;
+  const err=m=>{const e=document.getElementById('adjc-err');if(e)e.textContent=m;};
+  const grp=adjGroupOf(d);const tot=grp.reduce((a,x)=>a+(x.doneQty||0),0);
+  const name=(document.getElementById('adjc-name').value||'').trim();
+  const qty=parseInt(document.getElementById('adjc-qty').value,10);
+  const pv=document.getElementById('adjc-price').value,price=parseFloat(pv);
+  if(!name)return err('請填實際做了什麼（例：240#）');
+  if(!(qty>0))return err('請填支數');
+  if(qty>tot)return err(`最多 ${tot} 支（目前回報的完成數）`);
+  if(pv===''||isNaN(price)||price<0)return err('請填單價（沒有工錢請填 0）');
+  const oids=[...new Set(grp.map(x=>x.orderId))];
+  if(!rsGuard(oids,false,()=>adjConvert(did)))return;
+  if(!confirm(`把 ${d.worker} 回報的完成數 ${qty} 支改成「另外加做：${name}」？\n訂單完成數會扣回 ${qty}，並留下修改記錄。`))return;
+  _exBusyA=true;
+  try{
+    // 從接單日期最晚的開始扣（回報時是從最早的開始分）
+    const ord=id=>(window.DB.orders.find(o=>o.id===id)||{}).date||'';
+    let left=qty;const reason=`改成另外加做：${name}`,now=new Date().toISOString(),by=confirmerName();
+    for(const x of [...grp].filter(x=>x.doneQty>0).sort((a,b)=>ord(b.orderId).localeCompare(ord(a.orderId)))){
+      if(!left)break;const take=Math.min(left,x.doneQty);left-=take;
+      const from={done:x.doneQty||0,def:x.defectQty||0,sho:x.shortageQty||0},to={...from,done:from.done-take};
+      adjLogPush(x,from,to,reason);
+      const af=x.adminAdj&&!x.adminAdj.seen?x.adminAdj.from:from;
+      x.adminAdj={from:af,to,at:now,by,seen:false};
+      x.doneQty=to.done;Object.assign(x,{adminConfirmed:true,needConfirm:false,confirmedBy:by,confirmedAt:now});
+      for(const k of ['adjustStatus','adjustRejectReason','pendingDoneQty','pendingDefectQty','pendingShortageQty'])delete x[k];
+      await saveDispatch(x);
+    }
+    for(const oid of oids){const o=window.DB.orders.find(z=>z.id===oid);if(o)await saveOrder({...o,...orderTotalsPatch(o,window.DB.dispatches.filter(z=>z.orderId===oid))});}
+    const x={id:`EX-${d.worker}-${Date.now()}`,worker:d.worker,dispId:String(d.id),orderId:d.orderId??'',orderNo:d.orderNo||'',orderName:d.orderName||'',orderSpec:d.orderSpec||'',
+      name,qty,date:dispWorkDate(d),at:now,status:'pending',byAdmin:by,fromConvert:true};
+    if(dStep(d))Object.assign(x,{step:d.step,stepCount:d.stepCount||0,stepName:d.stepName||''});
+    await exApply(x,price,'extra',document.getElementById('adjc-save')?.checked,false);
+  }catch(e){console.error(e);_exBusyA=false;return err('儲存失敗，請重試');}
+  _exBusyA=false;closeModal();renderExtraAlert();try{renderPeople();}catch(e){}
+  toast(`已改成另外加做：${name} ${qty} 支`);
+};
 // ── 調整視窗裡的「另外加做」：管理員直接新增（不用再確認）、刪除 ──
 function adjExtraHtml(d){
   // 合併卡片：另外加做可能掛在同一張卡片的任何一張派工上，全部列出
   const gids=new Set(d.isMerged&&d.batchId?window.DB.dispatches.filter(x=>x.batchId===d.batchId&&x.worker===d.worker).map(x=>String(x.id)):[String(d.id)]);
   const list=(window.DB.extras||[]).filter(x=>gids.has(String(x.dispId))&&x.status!=='rejected').sort((a,b)=>(a.at||'').localeCompare(b.at||''));
   const names=((window.WF_EXN||{})[`${d.orderName||''}||${d.orderSpec||''}`])||[];
-  const st={pending:['待處理','#E65100','#FFF3E0'],extra:['算額外','#2E7D32','#E8F5E9'],done:['算完工','#1565C0','#E3F2FD']};
+  const st={pending:['待處理','#E65100','#FFF3E0'],extra:['算額外','#2E7D32','#E8F5E9'],done:['算完工','#1565C0','#E3F2FD'],deleted:['已刪除','#888','#eee']};
   const L='display:inline-flex;align-items:center;gap:4px;margin:0;cursor:pointer;font-size:13px';
-  return`<div id="adj-extra" style="border:1.5px solid #AFA9EC;background:#F4F3FE;border-radius:8px;padding:8px 10px;margin-top:12px;font-size:13px">
+  const grpDone=adjGroupOf(d).reduce((a,x)=>a+(x.doneQty||0),0);
+  const conv=grpDone>0?`<div style="border:1.5px dashed #7E57C2;border-radius:8px;padding:8px 10px;margin-top:12px;font-size:13px;background:#fff">
+    <div style="font-weight:700;color:#4527A0">⇄ 員工報錯了，其實做的是別的工作</div>
+    <div style="font-size:11px;color:#888;margin:2px 0 6px">把回報的完成數（${gids.size>1?'整張合併卡片':'這張'}共 ${grpDone} 支）移到「另外加做」，訂單完成數扣回，並自動留下修改記錄。</div>
+    ${names.length?`<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px">${names.map(n=>`<span onclick="document.getElementById('adjc-name').value=this.textContent" style="border:1px solid #AFA9EC;background:#fff;border-radius:12px;padding:1px 10px;color:#3C3489;cursor:pointer">${dueEsc(n)}</span>`).join('')}</div>`:''}
+    <div style="display:grid;grid-template-columns:2fr 1fr 1fr;gap:6px">
+      <input type="text" id="adjc-name" maxlength="30" placeholder="實際做了什麼（例：240#）" style="margin:0">
+      <input type="number" id="adjc-qty" min="1" max="${grpDone}" value="${grpDone}" placeholder="支數" style="margin:0">
+      <input type="number" id="adjc-price" min="0" step="0.01" placeholder="單價" style="margin:0">
+    </div>
+    <div style="display:flex;gap:12px;align-items:center;margin-top:6px">
+      <label style="display:inline-flex;align-items:center;gap:4px;margin:0;cursor:pointer;font-size:13px;color:#555"><input type="checkbox" id="adjc-save" style="width:auto;margin:0"> 以後員工可以直接點選</label>
+      <button class="btn btn-sm" style="background:#4527A0;color:#fff;border-color:#4527A0;margin-left:auto" onclick="adjConvert('${dueEsc(d.id)}')">改成另外加做</button>
+    </div>
+    <div id="adjc-err" style="color:#C62828;font-size:12px;margin-top:4px"></div>
+  </div>`:'';
+  return conv+`<div id="adj-extra" style="border:1.5px solid #AFA9EC;background:#F4F3FE;border-radius:8px;padding:8px 10px;margin-top:12px;font-size:13px">
     <div style="font-weight:700;color:#3C3489">＋ 另外加做（${gids.size>1?`這張合併卡片，${gids.size} 張`:'這張派工'}）</div>
     ${list.length?list.map(x=>{const t=st[x.status]||st.pending;return`<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:3px 0;color:#3C3489">
-      <span><b>${dueEsc(x.name)}</b> ${x.qty} 支${x.price!=null&&x.status!=='pending'?` × $${x.price}`:''}　<span style="color:#888;font-size:11px">${dueEsc((x.date||'').slice(5).replace('-','/'))}</span></span>
+      <span style="${x.status==='deleted'?'text-decoration:line-through;color:#aaa':''}"><b>${dueEsc(x.name)}</b> ${x.qty} 支${x.price!=null&&x.status!=='pending'?` × $${x.price}`:''}　<span style="color:#888;font-size:11px">${dueEsc((x.date||'').slice(5).replace('-','/'))}</span></span>
       <span style="font-size:11px;background:${t[2]};color:${t[1]};border-radius:8px;padding:0 6px">${t[0]}</span>
-      <span style="color:#C62828;cursor:pointer;font-size:12px" onclick="adjExDel('${dueEsc(x.id)}','${dueEsc(d.id)}')">刪除</span></div>`;}).join(''):'<div style="color:#999;font-size:12px;padding:2px 0">目前沒有</div>'}
+      ${exDelMenu(x,d.id)}</div>`;}).join(''):'<div style="color:#999;font-size:12px;padding:2px 0">目前沒有</div>'}
     <div style="border-top:1px dashed #AFA9EC;margin-top:6px;padding-top:6px">
       ${names.length?`<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px">${names.map(n=>`<span onclick="document.getElementById('adjx-name').value=this.textContent" style="border:1px solid #AFA9EC;background:#fff;border-radius:12px;padding:1px 10px;color:#3C3489;cursor:pointer">${dueEsc(n)}</span>`).join('')}</div>`:''}
       <div style="display:grid;grid-template-columns:2fr 1fr 1fr;gap:6px">
@@ -4821,9 +4899,15 @@ window.adjExAdd=async function(did){
   adjExRefresh(did);renderExtraAlert();toast(mode==='done'?`已加入：${name} ${qty} 支（算進完工）`:`已加入：${name} ${qty} 支（算額外）`);
   return true;
 };
+// 刪除：不真的刪掉，標記「已刪除」並記下誰、何時刪的，可以復原
+function exDelMenu(x,did){
+  const id=dueEsc(x.id),d=dueEsc(did||x.dispId);
+  if(x.status==='deleted')return`<span style="font-size:11px;color:#888">${x.deletedAt?toTW(x.deletedAt,true).slice(5):''} ${dueEsc(x.deletedBy&&x.deletedBy!=='未命名'?x.deletedBy:'管理員')} 刪除</span> <button class="btn btn-sm" style="font-size:11px;padding:1px 8px" onclick="exRestore('${id}','${d}')">復原</button>`;
+  return`<span style="position:relative"><button class="btn btn-sm" style="font-size:11px;padding:1px 8px" title="更多" onclick="const m=this.nextElementSibling;m.style.display=m.style.display==='none'?'inline-block':'none'">⋯</button><span style="display:none;margin-left:4px"><button class="btn btn-sm" style="font-size:11px;padding:1px 8px;color:#C62828;border-color:#EF9A9A" onclick="adjExDel('${id}','${d}')">刪除</button></span></span>`;
+}
 window.adjExDel=async function(xid,did){
-  const x=(window.DB.extras||[]).find(e=>e.id===xid);if(!x||_exBusyA)return;
-  if(!confirm(`刪除「${x.name}」${x.qty} 支？${x.status==='done'?'\n（這筆有算進訂單完工，會一起扣回去）':''}`))return;
+  const x=(window.DB.extras||[]).find(e=>e.id===xid);if(!x||_exBusyA||x.status==='deleted')return;
+  if(!confirm(`刪除「${x.name}」${x.qty} 支？${x.status==='done'?'\n（這筆有算進訂單完工，會一起扣回去）':''}\n刪除後會留下記錄，可以復原。`))return;
   if(x.status==='done'&&!rsGuard([x.orderId],false,()=>adjExDel(xid,did)))return;
   _exBusyA=true;
   try{
@@ -4833,10 +4917,24 @@ window.adjExDel=async function(xid,did){
       const o=window.DB.orders.find(z=>z.id===x.orderId);
       if(o)await saveOrder({...o,...orderTotalsPatch(o,window.DB.dispatches.filter(z=>z.orderId===x.orderId))});
     }
-    await db.collection('extras').doc(xid).delete();
-    window.DB.extras=window.DB.extras.filter(e=>e.id!==xid);
+    const patch={status:'deleted',prevStatus:x.status,deletedAt:new Date().toISOString(),deletedBy:confirmerName()};
+    await db.collection('extras').doc(xid).update(patch);Object.assign(x,patch);
   }catch(e){console.error(e);toast('刪除失敗，請重試');_exBusyA=false;return;}
-  _exBusyA=false;adjExRefresh(did);renderExtraAlert();toast('已刪除');
+  _exBusyA=false;adjExRefresh(did);renderExtraAlert();try{renderPeople();}catch(e){}toast('已刪除（可以復原）');
+};
+window.exRestore=async function(xid,did){
+  const x=(window.DB.extras||[]).find(e=>e.id===xid);if(!x||_exBusyA||x.status!=='deleted')return;
+  const prev=x.prevStatus||'extra';
+  if(!confirm(`復原「${x.name}」${x.qty} 支？${prev==='done'?'\n（會重新算進訂單完工）':''}`))return;
+  if(prev==='done'&&!rsGuard([x.orderId],false,()=>exRestore(xid,did)))return;
+  _exBusyA=true;
+  try{
+    const FV=firebase.firestore.FieldValue;
+    await db.collection('extras').doc(xid).update({deletedAt:FV.delete(),deletedBy:FV.delete(),prevStatus:FV.delete(),restoredAt:new Date().toISOString(),restoredBy:confirmerName(),status:prev==='done'?'pending':prev});
+    delete x.deletedAt;delete x.deletedBy;delete x.prevStatus;x.status=prev==='done'?'pending':prev;
+    if(prev==='done')await exApply(x,x.price||0,'done',false,false);
+  }catch(e){console.error(e);toast('復原失敗，請重試');_exBusyA=false;return;}
+  _exBusyA=false;adjExRefresh(did);renderExtraAlert();try{renderPeople();}catch(e){}toast('已復原');
 };
 window.exReject=async function(id){
   const x=(window.DB.extras||[]).find(e=>e.id===id);if(!x)return;
@@ -4979,16 +5077,17 @@ window.renderPeople=function(){
     else act=B('調整',adjFn,'color:#E65100;border-color:#FFB74D');
     const note=r.list.map(x=>x.workerNote).filter(Boolean)[0];
     return`<div style="display:flex;gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid #f3f3f3;flex-wrap:wrap">
-      <span style="flex:1;min-width:200px">${name}${note&&!d.fromExtra?`<div style="font-size:11px;color:#888">📝 ${dueEsc(note)}</div>`:''}${st.k==='rej'&&d.adjustRejectReason?`<div style="font-size:11px;color:#C62828">退回原因：${dueEsc(d.adjustRejectReason)}</div>`:''}</span>
+      <span style="flex:1;min-width:200px">${name}${note&&!d.fromExtra?`<div style="font-size:11px;color:#888">📝 ${dueEsc(note)}</div>`:''}${st.k==='rej'&&d.adjustRejectReason?`<div style="font-size:11px;color:#C62828">退回原因：${dueEsc(d.adjustRejectReason)}</div>`:''}${adjLogHtml(r.list,true)}</span>
       <span style="white-space:nowrap">${qty} ${price}</span>
       <span style="font-size:11px;background:${st.bg};color:${st.c};border-radius:10px;padding:1px 8px;white-space:nowrap">${st.t}</span>
       <span style="display:inline-flex;gap:4px">${act}</span></div>`;};
-  const exHtml=e=>{const st={pending:['待處理','#E65100','#FFF3E0'],extra:['算額外','#2E7D32','#E8F5E9'],rejected:['已退回','#888','#f0f0f0']}[e.status]||['','#888','#fff'];
+  const exHtml=e=>{const st={pending:['待處理','#E65100','#FFF3E0'],extra:['算額外','#2E7D32','#E8F5E9'],rejected:['已退回','#888','#f0f0f0'],deleted:['已刪除','#888','#eee']}[e.status]||['','#888','#fff'];
+    const del=e.status==='deleted';
     return`<div style="display:flex;gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid #f3f3f3;flex-wrap:wrap">
-      <span style="flex:1;min-width:200px;color:#3C3489">＋ 另外加做：<b>${dueEsc(e.name)}</b> <span style="color:#888;font-size:12px">${dueEsc(e.orderName||'')}${e.orderSpec?' '+dueEsc(e.orderSpec):''}</span></span>
+      <span style="flex:1;min-width:200px;color:${del?'#aaa':'#3C3489'};${del?'text-decoration:line-through':''}">＋ 另外加做：<b>${dueEsc(e.name)}</b> <span style="color:#888;font-size:12px">${dueEsc(e.orderName||'')}${e.orderSpec?' '+dueEsc(e.orderSpec):''}</span></span>
       <span style="white-space:nowrap">${e.qty} 支 ${e.status==='extra'?`<span style="color:#185FA5;font-size:12px;cursor:pointer;text-decoration:underline dotted" title="點一下改單價" onclick="pplExPrice('${dueEsc(e.id)}')">×$${e.price} ✏</span>`:''}</span>
       <span style="font-size:11px;background:${st[2]};color:${st[1]};border-radius:10px;padding:1px 8px">${st[0]}</span>
-      <span style="display:inline-flex;gap:4px">${e.status==='pending'?B('處理',`pplExGo()`,'background:#534AB7;color:#fff;border-color:#534AB7'):''}${B('刪除',`adjExDel('${dueEsc(e.id)}','${dueEsc(e.dispId)}')`,'color:#C62828;border-color:#EF9A9A')}</span></div>`;};
+      <span style="display:inline-flex;gap:4px;align-items:center">${e.status==='pending'?B('處理',`pplExGo()`,'background:#534AB7;color:#fff;border-color:#534AB7'):''}${exDelMenu(e,e.dispId)}</span></div>`;};
   box.innerHTML=names.map(w=>{
     const days=W[w].days,dts=Object.keys(days).sort().reverse();
     const tot=dts.reduce((a,dt)=>{const t=dayTot(days[dt],w);return{qty:a.qty+t.qty,amt:a.amt+t.amt,mins:a.mins+(t.mins||0),types:a.types.add(t.type||'piece')};},{qty:0,amt:0,mins:0,types:new Set()});
@@ -5779,6 +5878,9 @@ window.openAdjust=function(id){
     <input type="number" id="adj-def" value="${d.defectQty||0}" min="0" max="${remain}">
     <label>來料不足數量</label>
     <input type="number" id="adj-sho" value="${d.shortageQty||0}" min="0" max="${remain}">
+    <label>修改原因 <span style="color:#aaa;font-weight:400">（選填，會留在修改記錄）</span></label>
+    <input type="text" id="adj-reason" maxlength="60" placeholder="例：員工報錯，實際做的是 240#">
+    ${adjLogHtml([d],false)}
     <div id="adj-err" style="color:#C62828;font-size:12px;margin-top:6px;display:none"></div>
     ${adjExtraHtml(d)}
     <div style="display:flex;gap:8px;margin-top:14px">
@@ -5810,6 +5912,9 @@ window.submitAdjust=async function(id){
   const newEffectiveDate=document.getElementById('adj-effective-date')?.value||d.effectiveDate;
   const newSeqVal=document.getElementById('adj-sequence')?.value;
   const newSequence=newSeqVal?parseInt(newSeqVal):null;
+  // 修改記錄（2026/12）：每次改數量都留一筆，不會只剩最後的數字
+  {const oq={done:d.doneQty||0,def:d.defectQty||0,sho:d.shortageQty||0};
+   if(oq.done!==done||oq.def!==def||oq.sho!==sho)adjLogPush(d,oq,{done,def,sho},(document.getElementById('adj-reason')?.value||'').trim());}
   // 數量有改 → 留通知給員工（員工按「知道了」前又改，保留最早的原數量；改回原數量就取消通知）
   {const oq={done:d.doneQty||0,def:d.defectQty||0,sho:d.shortageQty||0};
    if(oq.done!==done||oq.def!==def||oq.sho!==sho){
