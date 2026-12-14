@@ -4770,12 +4770,14 @@ window.exConfirm=async function(id){
 };
 // ── 調整視窗裡的「另外加做」：管理員直接新增（不用再確認）、刪除 ──
 function adjExtraHtml(d){
-  const list=(window.DB.extras||[]).filter(x=>String(x.dispId)===String(d.id)&&x.status!=='rejected').sort((a,b)=>(a.at||'').localeCompare(b.at||''));
+  // 合併卡片：另外加做可能掛在同一張卡片的任何一張派工上，全部列出
+  const gids=new Set(d.isMerged&&d.batchId?window.DB.dispatches.filter(x=>x.batchId===d.batchId&&x.worker===d.worker).map(x=>String(x.id)):[String(d.id)]);
+  const list=(window.DB.extras||[]).filter(x=>gids.has(String(x.dispId))&&x.status!=='rejected').sort((a,b)=>(a.at||'').localeCompare(b.at||''));
   const names=((window.WF_EXN||{})[`${d.orderName||''}||${d.orderSpec||''}`])||[];
   const st={pending:['待處理','#E65100','#FFF3E0'],extra:['算額外','#2E7D32','#E8F5E9'],done:['算完工','#1565C0','#E3F2FD']};
   const L='display:inline-flex;align-items:center;gap:4px;margin:0;cursor:pointer;font-size:13px';
   return`<div id="adj-extra" style="border:1.5px solid #AFA9EC;background:#F4F3FE;border-radius:8px;padding:8px 10px;margin-top:12px;font-size:13px">
-    <div style="font-weight:700;color:#3C3489">＋ 另外加做（這張派工）</div>
+    <div style="font-weight:700;color:#3C3489">＋ 另外加做（${gids.size>1?`這張合併卡片，${gids.size} 張`:'這張派工'}）</div>
     ${list.length?list.map(x=>{const t=st[x.status]||st.pending;return`<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:3px 0;color:#3C3489">
       <span><b>${dueEsc(x.name)}</b> ${x.qty} 支${x.price!=null&&x.status!=='pending'?` × $${x.price}`:''}　<span style="color:#888;font-size:11px">${dueEsc((x.date||'').slice(5).replace('-','/'))}</span></span>
       <span style="font-size:11px;background:${t[2]};color:${t[1]};border-radius:8px;padding:0 6px">${t[0]}</span>
@@ -4799,13 +4801,13 @@ function adjExtraHtml(d){
 }
 function adjExRefresh(did){const el=document.getElementById('adj-extra');const d=window.DB.dispatches.find(x=>x.id===did);if(el&&d)el.outerHTML=adjExtraHtml(d);}
 window.adjExAdd=async function(did){
-  const d=window.DB.dispatches.find(x=>x.id===did);if(!d||_exBusyA)return;
-  const err=m=>{const e=document.getElementById('adjx-err');if(e)e.textContent=m;};
+  const d=window.DB.dispatches.find(x=>x.id===did);if(!d||_exBusyA)return false;
+  const err=m=>{const e=document.getElementById('adjx-err');if(e)e.textContent=m;document.getElementById('adj-extra')?.scrollIntoView({block:'nearest'});};
   const name=(document.getElementById('adjx-name').value||'').trim();
   const qty=parseInt(document.getElementById('adjx-qty').value,10);
   const pv=document.getElementById('adjx-price').value,price=parseFloat(pv);
-  if(!name)return err('請填做了什麼');if(!(qty>0))return err('請填支數');
-  if(pv===''||isNaN(price)||price<0)return err('請填單價（沒有工錢請填 0）');
+  if(!name){err('請填做了什麼');return false;}if(!(qty>0)){err('請填支數');return false;}
+  if(pv===''||isNaN(price)||price<0){err('請填單價（沒有工錢請填 0）');return false;}
   const mode=(document.querySelector('input[name="adjx-mode"]:checked')||{}).value||'extra';
   if(mode==='done'&&!rsGuard([d.orderId],false,()=>adjExAdd(did)))return;
   const date=document.getElementById('adj-effective-date')?.value||dispWorkDate(d);
@@ -4817,6 +4819,7 @@ window.adjExAdd=async function(did){
   try{okk=await exApply(x,price,mode,document.getElementById('adjx-save')?.checked,false);}catch(e){console.error(e);err('儲存失敗，請重試');}
   _exBusyA=false;if(!okk)return;
   adjExRefresh(did);renderExtraAlert();toast(mode==='done'?`已加入：${name} ${qty} 支（算進完工）`:`已加入：${name} ${qty} 支（算額外）`);
+  return true;
 };
 window.adjExDel=async function(xid,did){
   const x=(window.DB.extras||[]).find(e=>e.id===xid);if(!x||_exBusyA)return;
@@ -5790,6 +5793,9 @@ function adjShareMates(d){return window.DB.dispatches.filter(x=>x.worker===d.wor
 window.submitAdjust=async function(id){
   const d=window.DB.dispatches.find(x=>x.id===id);if(!d)return;
   if(!rsGuard([d.orderId],false,()=>submitAdjust(id)))return;
+  // 另外加做區有填東西但沒按「加入」→ 一起存（之前會被直接丟掉）
+  {const n=(document.getElementById('adjx-name')?.value||'').trim(),q=document.getElementById('adjx-qty')?.value||'',pr=document.getElementById('adjx-price')?.value||'';
+    if(n||q||pr){if(!(await adjExAdd(id)))return;}}
   const done=parseInt(document.getElementById('adj-done').value)||0;
   const def=parseInt(document.getElementById('adj-def').value)||0;
   const sho=parseInt(document.getElementById('adj-sho').value)||0;
