@@ -2947,8 +2947,10 @@ window.renderQuick=function(){
   const inp=document.querySelector('#wm-tasks input[id^="rd-"],#wm-tasks input[id^="gd-"]');
   if(!inp){el.innerHTML='';el._key='';return;}
   const card=inp.closest('.card');const g=inp.id.startsWith('gd-');
-  const name=(card.querySelector('span[style*="font-size:15px"]')||{}).textContent||'';
-  const spec=(card.querySelector('span[style*="color:#aaa;font-size:12px"]')||{}).textContent||'';
+  // 品名直接用派工資料（卡片上方可能有「現在做這張」標籤，不能從畫面抓）
+  const d0=g?dispatches.find(x=>String(x.id)===String((card.dataset.ids||'').split(',')[0])):dispatches.find(x=>String(x.id)===inp.id.slice(3));
+  const name=d0?(g&&d0.groupName?d0.groupName:d0.orderName)||'':'';
+  const spec=d0&&d0.orderSpec?d0.orderSpec:'';
   const qb=card.querySelector('.qbx');
   const same=el._key===inp.id,old=same?['q-d','q-f','q-s'].map(q=>(document.getElementById(q)||{}).value||'0'):null;
   const hadFocus=same&&document.activeElement&&/^q-[dfs]$/.test(document.activeElement.id)?document.activeElement.id:'';
