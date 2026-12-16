@@ -4481,7 +4481,11 @@ function buildWorkerProgress(date){
       const overdue=!!(until&&isToday&&!done&&nowHM>until.t);
       return{list,name:f.orderName||'',spec:f.orderSpec||'',n:list.length,rep,target,team,mates,left,totalQty,done,forced,seq,sk,until,overdue,last,stepTxt,multi:list.some(d=>d.multiDay),free:list.some(d=>d.freeOrder)};
     }).sort((a,b)=>a.sk.localeCompare(b.sk));
-    const cur=groups.find(g=>!g.done&&!g.free&&g.rep>0&&g.last&&toTW(g.last,false)===date)||groups.find(g=>!g.done&&!g.free);if(cur)cur.current=true; // 「不用依序」的不佔順序，跟員工手機一樣
+    // 插單／換單：做到一半的工單，前面排了還沒開始的（員工進度調過順序）→ 暫停，跟員工手機一樣
+    {const wo=g=>{const a=g.list.map(d=>d.wOrder).filter(x=>x>0);return a.length?Math.min(...a):0;};
+     const pw=groups.filter(g=>!g.done&&!g.free&&g.rep===0&&wo(g)).map(wo),minP=pw.length?Math.min(...pw):0;
+     groups.forEach(g=>{if(!g.done&&!g.free&&g.rep>0&&minP&&wo(g)&&minP<wo(g))g.paused=true;});}
+    const cur=groups.find(g=>!g.done&&!g.free&&!g.paused&&g.rep>0&&g.last&&toTW(g.last,false)===date)||groups.find(g=>!g.done&&!g.free&&!g.paused);if(cur)cur.current=true; // 「不用依序」的不佔順序，跟員工手機一樣
     const c=cis.find(x=>x.worker===w)||null;
     const fullLeave=!!(c&&c.leave&&c.status!=='拒絕');
     const parts=((c&&c.partLeaves)||[]).filter(x=>x.status!=='拒絕');
@@ -4499,6 +4503,7 @@ function wpChip(g,compact,mv){
   const qty=g.team?(g.mates.length>1?`${g.mates.length} 人一起・全部還有 ${g.left}（本人回報 ${g.rep}）`:`${g.rep}/${g.rep+g.left}`):(g.left<=0&&g.rep<g.target?`本人回報 ${g.rep}・整張單已做完`:`${g.rep}/${g.target}`);
   const st=g.done?{bg:'#E8F5E9',c:'#2E7D32',b:'#A5D6A7',tag:g.forced&&!(g.target&&g.rep>=g.target)?'強制完成':'完成'}
     :g.free?{bg:'#F3E5F5',c:'#6A1B9A',b:'#BA68C8',tag:g.rep?'不用依序・回報過一次，員工待辦已收起':'不用依序・員工一直看得到'}
+    :g.paused?{bg:'#FFF8E1',c:'#8D6E00',b:'#FFB300',tag:'⏸ 暫停（插單做完後回來）'}
     :g.current?{bg:'#E3F2FD',c:'#0D47A1',b:'#1565C0',tag:g.rep?'做到這張':'現在做這張（還沒回報）'}
     :{bg:'#F5F5F5',c:'#757575',b:'#E0E0E0',tag:'還沒輪到'};
   if(g.team&&!g.done)st.bg=g.current?'#FFF8E1':st.bg;
@@ -4507,7 +4512,8 @@ function wpChip(g,compact,mv){
   const last=g.last?`<span style="color:#888;font-size:11px"> ・${wpTime(g.last)} 回報</span>`:'';
   const mvBtn=mv?`<span style="display:inline-flex;flex-direction:column;vertical-align:middle;margin-right:4px">
       <button class="btn btn-sm" title="往前" style="padding:0 5px;font-size:10px;line-height:13px" ${mv.first?'disabled':''} onclick="wpMove('${dueEsc(mv.w)}','${g.list[0].id}',-1)">▲</button>
-      <button class="btn btn-sm" title="往後" style="padding:0 5px;font-size:10px;line-height:13px" ${mv.last?'disabled':''} onclick="wpMove('${dueEsc(mv.w)}','${g.list[0].id}',1)">▼</button></span>`:'';
+      <button class="btn btn-sm" title="往後" style="padding:0 5px;font-size:10px;line-height:13px" ${mv.last?'disabled':''} onclick="wpMove('${dueEsc(mv.w)}','${g.list[0].id}',1)">▼</button></span>
+      ${!mv.first&&g.rep===0?`<button class="btn btn-sm" title="插單：排到最前面" style="padding:1px 6px;font-size:11px;margin-right:4px;color:#E65100;border-color:#FFB74D" onclick="wpTop('${dueEsc(mv.w)}','${g.list[0].id}')">⤒插單</button>`:''}`:'';
   return(mv?'<span style="display:inline-flex;align-items:center">'+mvBtn:'')+`<span style="display:inline-block;background:${st.bg};color:${st.c};border:${g.current?2:1}px solid ${st.b};border-radius:8px;padding:${compact?'2px 8px':'4px 10px'};font-size:${compact?12:13}px;line-height:1.5">
     ${g.seq<99?`<b>${'①②③④⑤⑥⑦⑧⑨⑩'[g.seq-1]||g.seq+'.'}</b> `:''}<b>${dueEsc(g.name)}</b>${g.spec&&!compact?` <span style="font-size:11px">${dueEsc(g.spec)}</span>`:''} ${extra?`<span style="font-size:11px">${extra}</span> `:''}<b>${qty}</b>
     <span style="font-size:11px">${st.tag}</span>${until}${compact?'':last}${!compact&&g.rep===0&&!g.list.some(d=>d.groupReportedAt)?`<button class="btn btn-sm" title="刪除這張派工（還沒回報）" style="margin-left:6px;padding:0 6px;font-size:11px;line-height:16px;color:#C62828;border-color:#EF9A9A" onclick="wpDel('${g.list.map(d=>d.id).join(',')}')">✕ 刪除</button>`:''}</span>`+(mv?'</span>':'');
@@ -4543,8 +4549,9 @@ window.wpMove=async function(w,did,dir){
   const mvs=r.groups.filter(g=>!g.done&&!g.free);
   const i=mvs.findIndex(g=>g.list.some(d=>String(d.id)===String(did))),j=i+dir;
   if(i<0||j<0||j>=mvs.length)return;
-  const busy=[mvs[i],mvs[j]].find(g=>g.current&&g.rep>0);
-  if(busy&&!confirm(`${w} 已經在做「${busy.name}」並回報了一部分，員工手機會停在這張直到做完，順序要等這張做完才看得出來。\n還是要調整嗎？`))return;
+  // 往下推的那張如果做到一半 → 會暫停（插單／換單）
+  const down=dir<0?mvs[j]:mvs[i],up=dir<0?mvs[i]:mvs[j];
+  if(down.rep>0&&up.rep===0&&!confirm(`${w} 已經在做「${down.name}」並回報了 ${down.rep}。\n要先暫停這張，讓「${up.name}」排到前面嗎？\n員工手機會先顯示「${up.name}」，做完會自動回到「${down.name}」。`))return;
   [mvs[i],mvs[j]]=[mvs[j],mvs[i]];
   try{
     const b=db.batch();
@@ -4552,6 +4559,19 @@ window.wpMove=async function(w,did,dir){
     await b.commit();
   }catch(e){console.warn(e);toast('更新失敗，請重試');return;}
   renderWorkerProgress();toast(`已調整 ${w} 的順序，員工手機會照新順序顯示`);
+};
+// 插單：直接排到最前面（做到一半的會暫停，插單做完再回來）
+window.wpTop=async function(w,did){
+  const date=document.getElementById('daily-date')?.value||twToday();
+  const r=buildWorkerProgress(date).find(x=>x.w===w)||buildWorkerProgress(twToday()).find(x=>x.w===w);if(!r)return;
+  const mvs=r.groups.filter(g=>!g.done&&!g.free);
+  const i=mvs.findIndex(g=>g.list.some(d=>String(d.id)===String(did)));if(i<=0)return;
+  const g=mvs[i],busy=mvs.slice(0,i).filter(x=>x.rep>0);
+  if(!confirm(busy.length?`把「${g.name}」插到 ${w} 最前面？\n正在做的「${busy.map(x=>x.name).join('、')}」會先暫停，做完「${g.name}」會自動回去。`:`把「${g.name}」插到 ${w} 最前面？`))return;
+  mvs.splice(i,1);mvs.unshift(g);
+  try{const b=db.batch();mvs.forEach((x,k)=>x.list.forEach(d=>{d.wOrder=k+1;b.update(db.collection('dispatches').doc(String(d.id)),{wOrder:k+1});}));await b.commit();}
+  catch(e){console.warn(e);toast('更新失敗，請重試');return;}
+  renderWorkerProgress();toast(`已插單：${w} 手機會先顯示「${g.name}」`);
 };
 // 員工進度：幫這個人加派 → 到派工頁、先勾好這個人（日期跟每日記錄一樣，過去的日期改成今天）
 window.wpAdd=function(w){
@@ -4985,7 +5005,8 @@ function pplRowState(list,date){
   const pend=list.filter(d=>pplRep(d)>0&&(!d.adminConfirmed||d.adjustStatus==='待確認')&&d.adjustStatus!=='已拒絕');
   const unrep=rep===0&&!list.some(d=>d.groupReportedAt);
   if(unrep&&list.every(d=>d.noReportOk))return{k:'nodo',t:'沒做',c:'#888',bg:'#f0f0f0'};
-  if(unrep){const past=date<twToday();return{k:past?'unrep':'wait',t:past?'未回報':'還沒回報',c:past?'#C62828':'#888',bg:past?'#FFEBEE':'#f5f5f5',todo:past};}
+  // 員工沒回報：只顯示，不算「要處理」（員工來反應時，管理員再用「調整（補登）」）
+  if(unrep){const past=date<twToday();return{k:past?'unrep':'wait',t:past?'未回報':'還沒回報',c:'#888',bg:'#f5f5f5'};}
   if(rej)return{k:'rej',t:'已退回，等員工重填',c:'#C62828',bg:'#FFEBEE'};
   if(pend.length)return{k:'pend',t:adj?'調整申請':'待確認',c:adj?'#6A1B9A':'#E65100',bg:adj?'#F3E5F5':'#FFF3E0',todo:true,ids:pend.map(d=>d.id)};
   return{k:'ok',t:'已確認',c:'#2E7D32',bg:'#E8F5E9'};
@@ -5073,7 +5094,7 @@ window.renderPeople=function(){
     let act='';
     const adjFn=r.list.length>1?`pplAdjPick(${idsJ})`:`openAdjust('${dueEsc(d.id)}')`;
     if(st.k==='pend')act=B('確認',`pplConfirm(${idsJ})`,'background:#2E7D32;color:#fff;border-color:#2E7D32')+B('調整',adjFn,'color:#E65100;border-color:#FFB74D')+B('退回',`pplReject(${idsJ})`,'color:#C62828;border-color:#EF9A9A');
-    else if(st.k==='unrep')act=B('調整（補登）',adjFn,'color:#E65100;border-color:#FFB74D')+B('沒做',`pplNoRep(${idsJ})`);
+    else if(st.k==='unrep')act=B('調整（補登）',adjFn,'color:#888;border-color:#ddd');
     else act=B('調整',adjFn,'color:#E65100;border-color:#FFB74D');
     const note=r.list.map(x=>x.workerNote).filter(Boolean)[0];
     return`<div style="display:flex;gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid #f3f3f3;flex-wrap:wrap">
