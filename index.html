@@ -4755,7 +4755,7 @@ function renderExtraAlert(){
     <div style="font-size:12px;color:#888;margin-bottom:4px">填單價後選怎麼算。「算額外加做」只算薪資、訂單進度不變；「算這張單的完工」數量會加進訂單完工。</div>
     ${list.map(x=>{const id=dueEsc(x.id);return`<div style="padding:8px 0;border-top:1px dashed #AFA9EC">
       <div><b>${dueEsc(x.worker)}</b>　<span style="color:#888">${dueEsc((x.date||'').slice(5).replace('-','/'))}</span>　${dueEsc(x.orderNo?x.orderNo+' ':'')}${dueEsc(x.orderName)}${x.orderSpec?' <span style="color:#888">'+dueEsc(x.orderSpec)+'</span>':''}${x.step?` <span style="color:#4527A0;font-size:11px">工序${x.step}${x.stepName?' '+dueEsc(x.stepName):''}</span>`:''}</div>
-      <div style="margin:2px 0 6px">做了：<b style="color:#3C3489">${dueEsc(x.name)}</b>　<b>${x.qty}</b> 支</div>
+      <div style="margin:2px 0 6px">做了：<b style="color:#3C3489">${dueEsc(x.name)}</b>　<b>${x.qty}</b> 支${x.optStep?'　<span style="font-size:11px;background:#EEEDFE;color:#3C3489;border-radius:8px;padding:0 6px">回報時打勾（可選第二道）</span>':''}</div>
       <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
         <label style="cursor:pointer;display:inline-flex;align-items:center;gap:4px;margin:0;font-size:13px">單價 $<input type="number" id="exp-${id}" min="0" step="0.01" style="width:80px;padding:3px 6px;margin:0"></label>
         <label style="cursor:pointer;display:inline-flex;align-items:center;gap:4px;margin:0;font-size:13px"><input type="radio" name="exm-${id}" value="extra" checked style="width:auto;margin:0"> 算額外加做</label>
@@ -4765,6 +4765,8 @@ function renderExtraAlert(){
           <button class="btn btn-primary btn-sm" onclick="exConfirm('${id}')">確認</button>
           <button class="btn btn-sm" onclick="exReject('${id}')">退回</button></span>
       </div></div>`;}).join('')}</div>`;
+  // 可選第二道：預填品名設定的單價
+  list.forEach(x=>{if(x.suggestPrice!=null&&!keep[x.id]){const p=document.getElementById('exp-'+x.id);if(p&&p.value==='')p.value=x.suggestPrice;}});
   for(const [id,k] of Object.entries(keep)){const p=document.getElementById('exp-'+id);if(p)p.value=k.p;
     if(k.m){const r=document.querySelector(`input[name="exm-${id}"][value="${k.m}"]`);if(r)r.checked=true;}
     const c=document.getElementById('exs-'+id);if(c)c.checked=!!k.c;}
@@ -7983,7 +7985,7 @@ function renderProducts(){
   ptb.innerHTML=filtered.map(({p,i})=>`<tr>
     <td style="font-weight:600">${hl(p.name)}</td>
     <td style="color:#888">${p.spec||'—'}</td>
-    <td class="col-num">$${p.price}${p.freeOrder?'<div style="font-size:11px;color:#00695C;white-space:nowrap">🔓 不用依序</div>':''}${Array.isArray(p.steps)&&p.steps.length>=2?`<div style="font-size:11px;color:#4527A0;white-space:nowrap" title="${p.steps.map((x,k)=>`工序${k+1} ${x.name||''} $${x.price}`).join('\n')}">🔧 分 ${p.steps.length} 道：${p.steps.map(x=>x.price).join('+')}</div>`:''}</td>
+    <td class="col-num">$${p.price}${p.freeOrder?'<div style="font-size:11px;color:#00695C;white-space:nowrap">🔓 不用依序</div>':''}${p.optStep&&p.optStep.name?`<div style="font-size:11px;color:#3C3489;white-space:nowrap">➕ 可選：${dueEsc(p.optStep.name)}${p.optStep.price!=null?' $'+p.optStep.price:''}</div>`:''}${Array.isArray(p.steps)&&p.steps.length>=2?`<div style="font-size:11px;color:#4527A0;white-space:nowrap" title="${p.steps.map((x,k)=>`工序${k+1} ${x.name||''} $${x.price}`).join('\n')}">🔧 分 ${p.steps.length} 道：${p.steps.map(x=>x.price).join('+')}</div>`:''}</td>
     <td style="display:flex;gap:4px">
       <button class="btn btn-sm btn-warn" onclick="openEditProd(${i})">編輯</button>
       <button class="btn btn-sm btn-danger" onclick="removeProd(${i})">🗑</button>
@@ -8007,6 +8009,14 @@ window.openEditProd=function(i){
       <input type="number" id="edit-prod-price" value="${p.price||0}" ${p.name===DRINK_NAME?'':'min="0"'} step="0.01" oninput="epStepSum()">
     </div>
     ${p.name===DRINK_NAME?'':`<label style="display:flex;align-items:center;gap:6px;margin:0 0 12px;cursor:pointer;color:#00695C;font-size:13px"><input type="checkbox" id="edit-prod-free" style="width:auto;margin:0" ${p.freeOrder?'checked':''}> 🔓 派工預設「不用依序」（員工一次只看一張時，這個品名直接顯示）</label>`}
+    ${p.name===DRINK_NAME?'':`<div style="margin-bottom:14px;background:#EEEDFE;border:1px solid #AFA9EC;border-radius:8px;padding:8px 10px">
+      <div style="font-weight:600;color:#3C3489;font-size:13px">➕ 可選的第二道 <span style="font-weight:400;color:#888;font-size:12px">　選填。有時要做、有時不用（現場判斷）的工作，員工回報時打勾「這批有多做 ○○」，送出後由你確認。不影響訂單進度。</span></div>
+      <div style="display:flex;gap:6px;align-items:center;margin-top:6px;flex-wrap:wrap">
+        <input type="text" id="edit-prod-opt-name" placeholder="名稱（例：240#）" value="${dueEsc((p.optStep||{}).name||'')}" style="flex:1;min-width:120px;margin:0">
+        <input type="text" id="edit-prod-opt-vi" placeholder="越南文（選填）" value="${dueEsc((p.optStep||{}).nameVi||'')}" style="flex:1;min-width:120px;margin:0">
+        <span style="color:#888;font-size:12px">單價 $</span><input type="number" id="edit-prod-opt-price" min="0" step="0.01" placeholder="之後再決定" value="${(p.optStep||{}).price??''}" style="width:100px;margin:0">
+      </div>
+    </div>`}
     ${p.name===DRINK_NAME?'':`<div style="margin-bottom:14px;background:#F6F3FC;border:1px solid #D1C4E9;border-radius:8px;padding:8px 10px">
       <div style="font-weight:600;color:#4527A0;font-size:13px">🔧 分工（工序）<span style="font-weight:400;color:#888;font-size:12px">　選填。拆給多人各做一道、每人都經手全部數量時設定，例如 3.5 元拆成 1／1／1.5。派工時可選擇要不要用。</span></div>
       <div id="ep-steps" style="margin-top:6px"></div>
@@ -8056,9 +8066,19 @@ window.saveEditProd=async function(i){
   prods[i]={...prods[i],price};
   if(steps)prods[i].steps=steps;else delete prods[i].steps;
   {const fe=document.getElementById('edit-prod-free');if(fe){if(fe.checked)prods[i].freeOrder=true;else delete prods[i].freeOrder;}}
+  // 可選的第二道：存在品名，並同步到 workerFlow.optSteps（員工端讀這份，不用讀整份品名清單）
+  let optChanged=false,optVal=null;
+  {const ne=document.getElementById('edit-prod-opt-name');if(ne){
+    const nm=ne.value.trim(),vi=(document.getElementById('edit-prod-opt-vi').value||'').trim(),pv=document.getElementById('edit-prod-opt-price').value;
+    if(pv!==''&&!(parseFloat(pv)>=0))return alert('可選第二道的單價要是數字（可為 0，或空白＝之後再決定）');
+    optVal=nm?{name:nm,...(vi?{nameVi:vi}:{}),...(pv!==''?{price:Math.round(parseFloat(pv)*100)/100}:{})}:null;
+    optChanged=JSON.stringify(optVal)!==JSON.stringify(prods[i].optStep||null);
+    if(optVal)prods[i].optStep=optVal;else delete prods[i].optStep;}}
   setSS('syncing');
   try{
     await db.collection('system').doc('products').set({list:prods});
+    if(optChanged){const k=`${prods[i].name||''}||${prods[i].spec||''}`;
+      await db.collection('system').doc('workerFlow').set({optSteps:{[k]:optVal||firebase.firestore.FieldValue.delete()}},{merge:true});}
     setSS('ok');closeModal();
     toast(`已更新單價：${prods[i].name} → $${price}`);
   }catch(e){setSS('err');toast('更新失敗，請重試');}

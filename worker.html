@@ -411,7 +411,7 @@ window._tempNames=new Set();
 db.collection('system').doc('employeeInfo').onSnapshot(s=>{const b=(s.exists&&s.data().byName)||{};window._tempNames=new Set(Object.keys(b).filter(k=>b[k]&&b[k].temp));applyPriceVis();},()=>{});
 // 管理員設定臨時工看不到單價 → body 加 no-price，所有 .pcol（單價、工資）隱藏
 function applyPriceVis(){try{document.body.classList.toggle('no-price',!!(window._tempHidePrice&&currentWorker&&window._tempNames&&window._tempNames.has(currentWorker)));}catch(e){}}
-db.collection('system').doc('workerFlow').onSnapshot(s=>{window._tempHidePrice=!!(s.exists&&s.data().tempHidePrice);window._exNames=(s.exists&&s.data().extraNames)||{};window._autoTemp=(s.exists&&s.data().autoTemp)||null;applyPriceVis();const v=!(s.exists&&s.data().oneByOne===false);if(v!==window._oneByOne){window._oneByOne=v;try{if(currentWorker)renderWorkerMain();}catch(e){}}},()=>{});
+db.collection('system').doc('workerFlow').onSnapshot(s=>{window._tempHidePrice=!!(s.exists&&s.data().tempHidePrice);window._exNames=(s.exists&&s.data().extraNames)||{};window._autoTemp=(s.exists&&s.data().autoTemp)||null;window._optSteps=(s.exists&&s.data().optSteps)||{};try{if(currentWorker)renderWorkerMain();}catch(e){}applyPriceVis();const v=!(s.exists&&s.data().oneByOne===false);if(v!==window._oneByOne){window._oneByOne=v;try{if(currentWorker)renderWorkerMain();}catch(e){}}},()=>{});
 function annEsc(t){return String(t||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
 function myAnnouncements(){
   if(!currentWorker)return[];
@@ -2206,6 +2206,7 @@ function renderWorkerMain(){
           </div>
           ${stillBlockHtml([d])}
           <div class="rpt-sec">
+          ${optStepHtml([d],d.id)}
           <button class="btn btn-primary" style="width:100%;margin-top:10px;padding:12px;font-size:14px" onclick="submitRpt('${d.id}')">
             回報完工 / Báo cáo hoàn thành
           </button>
@@ -2255,6 +2256,7 @@ function renderWorkerMain(){
           </div>
           ${stillBlockHtml(list)}
           <div class="rpt-sec">
+          ${optStepHtml(list,gid)}
           <button class="btn btn-primary" style="width:100%;margin-top:10px;padding:12px;font-size:14px"
             onclick="submitGroupRpt('${list.map(d=>d.id).join(',')}'.split(','),'${gid}')">
             回報完工 / Báo cáo hoàn thành
@@ -2892,6 +2894,7 @@ window.submitGroupRpt=async function(dispIds,gid){
   if(v.done+v.def+v.sho>res.cap)return;
   _submittingGroup.add(key);
   const workerNote=(document.getElementById('gn-'+gid)||{}).value||'';
+  const opt=optRead(gid,v.done);
   const now=new Date().toISOString();
   setSS('syncing');
   try{
@@ -2900,6 +2903,7 @@ window.submitGroupRpt=async function(dispIds,gid){
         status:a.done+a.def+a.sho>0?'回報中':'待完成',needConfirm:a.done+a.def+a.sho>0,groupReportedAt:now,lastReportAt:now};});
     await grpWrite(updated);
     setSS('ok');toast('回報成功 / Báo cáo thành công ✓');
+    optCommit(list,opt);
     logReportEvent(list,'report',{done:v.done,def:v.def,sho:v.sho});
     autoClockOut();
   }catch(e){setSS('err');(e&&e.overQty?alert:toast)(e&&e.overQty?e.message:'回報失敗，請重試 / Thất bại, thử lại');}
@@ -2986,6 +2990,7 @@ window.renderQuick=function(){
   const qb=card.querySelector('.qbx');
   const same=el._key===inp.id,old=same?['q-d','q-f','q-s'].map(q=>(document.getElementById(q)||{}).value||'0'):null;
   const hadFocus=same&&document.activeElement&&/^q-[dfs]$/.test(document.activeElement.id)?document.activeElement.id:'';
+  const oq=same&&document.getElementById('os-c-Q')?{c:document.getElementById('os-c-Q').checked,v:document.getElementById('os-q-Q').value,t:document.getElementById('os-q-Q').dataset.touched}:null;
   el._key=inp.id;
   const sel="onfocus=\"if(this.value==='0')this.select()\" oninput=\"quickSync()\" inputmode=\"numeric\" type=\"number\" min=\"0\"";
   el.innerHTML=`<div class="card" style="border:2px solid #97C459">
@@ -3004,11 +3009,13 @@ window.renderQuick=function(){
     </div>
     <div style="font-size:12px;color:#888;text-align:right;margin-bottom:4px">本次回報總數：<span id="q-t" style="font-weight:600;color:#185FA5;font-size:18px">0</span></div>
     <div id="q-e" class="err-box"></div>
+    ${optStepHtml(d0?[d0]:[],'Q')}
     <button class="btn btn-primary" style="width:100%;margin-top:10px;padding:12px;font-size:15px" onclick="quickSubmit()">回報完工 / Báo cáo hoàn thành</button>
     ${extraBtnHtml(g?(card.dataset.ids||'').split(',').map(id=>dispatches.find(x=>String(x.id)===id)).filter(Boolean):[dispatches.find(x=>String(x.id)===inp.id.slice(3))].filter(Boolean))}
   </div>`;
   if(old&&old.some(v=>v!=='0'&&v!=='')){['q-d','q-f','q-s'].forEach((q,i)=>document.getElementById(q).value=old[i]);quickSync();}
   else quickPull();
+  if(oq&&oq.c){const c=document.getElementById('os-c-Q');if(c){c.checked=true;optToggle('Q');const q=document.getElementById('os-q-Q');q.value=oq.v;if(oq.t)q.dataset.touched=oq.t;}}
   if(hadFocus){const f=document.getElementById(hadFocus);if(f){f.focus();try{const v=f.value;f.value='';f.value=v;}catch(e){}}}
 };
 // 卡片 → 快速框（重新整理後保留已輸入的數字、雙向同步）
@@ -3022,6 +3029,9 @@ function quickPull(){
 window.quickSync=function(){
   const t=_qTarget();if(!t)return;
   ['q-d','q-f','q-s'].forEach((q,i)=>{if(t.real[i])t.real[i].value=document.getElementById(q).value;});
+  // 可選第二道：快速框的勾選與支數帶到下方卡片（送出時由卡片讀取）
+  {const qc=document.getElementById('os-c-Q'),cc=document.getElementById('os-c-'+t.k);
+   if(qc&&cc){cc.checked=qc.checked;const qq=document.getElementById('os-q-Q'),cq=document.getElementById('os-q-'+t.k);if(qq&&cq)cq.value=qq.value;}}
   if(t.g)grpUpdate('g',t.k);else validateRpt(t.k);
   quickPull();
 };
@@ -3115,6 +3125,44 @@ function renderExtrasHist(){
       <div><b>${exEsc(x.name)}</b> ${x.qty} 支${x.price!=null&&x.status==='extra'?`<span class="pcol" style="color:#888">　$${x.price} × ${x.qty} = $${Math.round(x.qty*x.price)}</span>`:''}${x.status==='rejected'&&x.reason?`<span style="color:#C62828">　原因：${exEsc(x.reason)}</span>`:''}</div></div>`;}).join('')}
   </div>`;
 }
+// ══ 可選的第二道（2026/12）：品名設定「有時要、有時不用」的工作 → 回報時打勾，送出後建一筆另外加做（待管理員確認）══
+function optStepOf(d){
+  const m=window._optSteps||{},k=`${d.orderName||''}||${d.orderSpec||''}`;
+  if(m[k])return m[k];
+  const same=Object.keys(m).filter(x=>x.split('||')[0]===(d.orderName||''));
+  return same.length===1?m[same[0]]:null;
+}
+function optStepHtml(list,key){
+  const d=list&&list[0];if(!d)return'';const o=optStepOf(d);if(!o||!o.name)return'';
+  return`<div class="optstep" style="border:2px solid #7F77DD;background:#EEEDFE;border-radius:10px;padding:10px 12px;margin-top:10px">
+    <label style="display:flex;align-items:center;gap:10px;cursor:pointer;margin:0">
+      <input type="checkbox" id="os-c-${key}" style="width:26px;height:26px;margin:0;flex:none;accent-color:#534AB7" onchange="optToggle('${key}')">
+      <span style="font-size:16px;font-weight:700;color:#3C3489">這批有多做「${exEsc(o.name)}」<span style="font-size:13px;font-weight:400"> / Có làm thêm ${exEsc(o.nameVi||o.name)}</span></span></label>
+    <div id="os-w-${key}" style="display:none;align-items:center;gap:8px;margin-top:8px;color:#3C3489;font-size:14px">做了幾支 / Số lượng：
+      <input type="number" id="os-q-${key}" min="1" inputmode="numeric" style="width:110px;height:44px;font-size:20px;text-align:center;margin:0" oninput="this.dataset.touched=1"></div>
+  </div>`;
+}
+function optDoneInput(key){return document.getElementById(key==='Q'?'q-d':document.getElementById('rd-'+key)?'rd-'+key:'gd-'+key);}
+window.optToggle=function(key){
+  const c=document.getElementById('os-c-'+key),w=document.getElementById('os-w-'+key),q=document.getElementById('os-q-'+key);if(!c||!w)return;
+  w.style.display=c.checked?'flex':'none';
+  if(c.checked&&q&&!q.dataset.touched){const dn=optDoneInput(key);q.value=dn&&parseInt(dn.value)>0?parseInt(dn.value):'';}
+};
+// 「加工完成」改了，勾選的支數還沒自己改過 → 跟著變
+document.addEventListener('input',e=>{const id=e.target&&e.target.id||'';const m=/^(?:rd-|gd-)(.+)$/.exec(id)||(id==='q-d'?[0,'Q']:null);if(!m)return;
+  const k=m[1],c=document.getElementById('os-c-'+k),q=document.getElementById('os-q-'+k);
+  if(c&&c.checked&&q&&!q.dataset.touched)q.value=parseInt(e.target.value)>0?parseInt(e.target.value):'';});
+function optRead(key,done){const c=document.getElementById('os-c-'+key);if(!c||!c.checked)return null;
+  const q=parseInt((document.getElementById('os-q-'+key)||{}).value)||done||0;return q>0?{qty:q}:null;}
+async function optCommit(list,opt){
+  if(!opt)return;const d=list[0],o=optStepOf(d);if(!o||!o.name)return;
+  const now=new Date().toISOString(),date=toTW(now,false),id=`EX-${currentWorker}-${Date.now()}`;
+  const doc={worker:currentWorker,dispId:String(d.id),orderId:d.orderId??'',orderNo:d.orderNo||'',orderName:d.orderName||'',orderSpec:d.orderSpec||'',
+    name:o.name,qty:opt.qty,date,at:now,status:'pending',optStep:true,...(o.price!=null?{suggestPrice:o.price}:{})};
+  if(dStep(d))Object.assign(doc,{step:d.step,stepCount:d.stepCount||0,stepName:d.stepName||''});
+  try{await db.collection('extras').doc(id).set(doc);window._myExtras=[...(window._myExtras||[]),{id,...doc}];toast(`已記錄：多做 ${o.name} ${opt.qty} 支 / Đã ghi`);}
+  catch(e){alert(`「${o.name}」${opt.qty} 支沒有記錄成功，請告訴管理員 / Chưa ghi được, báo quản lý`);}
+}
 const _submitting=new Set();
 window.submitRpt=async function(id){
   if(_submitting.has(id))return;
@@ -3126,6 +3174,7 @@ window.submitRpt=async function(id){
   const def=parseInt(document.getElementById('rf-'+id).value)||0;
   const sho=parseInt(document.getElementById('rs-'+id).value)||0;
   const workerNote=(document.getElementById('rn-'+id)||{}).value||'';
+  const opt=optRead(id,done);
   setSS('syncing');
   try{
     const o=orders.find(x=>x.id===d.orderId);
@@ -3134,6 +3183,7 @@ window.submitRpt=async function(id){
       lastReportAt:new Date().toISOString()};
     await writeReports([updated]);
     setSS('ok');toast('回報成功 / Báo cáo thành công ✓');
+    optCommit([d],opt);
     logReportEvent([d],'report',{done,def,sho});
     autoClockOut();
   }catch(e){setSS('err');(e&&e.overQty?alert:toast)(e&&e.overQty?e.message:'回報失敗，請重試 / Thất bại, thử lại');}
