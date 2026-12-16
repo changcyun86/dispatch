@@ -361,6 +361,7 @@ textarea{resize:vertical;min-height:70px}
           <!-- 派工數量三選一（2026/12）：大家一起做／每人各做 N／合計 N 平分。d-assign-qty 是換算後的「每人數量」，給估算與舊程式用 -->
           <div id="d-qty-mode" onchange="dQtyHint();prodDispatchEst()" oninput="dQtyHint();prodDispatchEst()" style="display:flex;flex-direction:column;gap:4px;margin-top:4px;font-size:13px">
             <label style="display:flex;align-items:center;gap:6px;margin:0;cursor:pointer"><input type="radio" name="d-qm" value="team" checked style="width:auto;margin:0"> 大家一起做完剩餘（不用填）</label>
+            <label style="display:flex;align-items:center;gap:6px;margin:0;cursor:pointer;flex-wrap:wrap"><input type="radio" name="d-qm" value="goal" style="width:auto;margin:0"> 大家一起做到 <input type="number" id="d-goal-qty" min="1" style="width:90px;margin:0;padding:3px 6px" oninput="dQmPick('goal')" onfocus="dQmPick('goal')"> 支就換下一張（不分每人）</label>
             <label style="display:flex;align-items:center;gap:6px;margin:0;cursor:pointer"><input type="radio" name="d-qm" value="each" style="width:auto;margin:0"> 每人各做 <input type="number" id="d-each-qty" min="1" style="width:90px;margin:0;padding:3px 6px" onfocus="dQmPick('each')"> 支</label>
             <label style="display:flex;align-items:center;gap:6px;margin:0;cursor:pointer"><input type="radio" name="d-qm" value="total" style="width:auto;margin:0"> 合計 <input type="number" id="d-total-qty" min="1" style="width:90px;margin:0;padding:3px 6px" onfocus="dQmPick('total')"> 支，平分給每人</label>
           </div>
@@ -4170,7 +4171,8 @@ function updateSelectedInfo(){
 function dQmGet(){
   const m=(document.querySelector('input[name="d-qm"]:checked')||{}).value||'team';
   const each=parseInt(document.getElementById('d-each-qty')?.value)||0,total=parseInt(document.getElementById('d-total-qty')?.value)||0;
-  return{m,each,total};
+  const goal=parseInt(document.getElementById('d-goal-qty')?.value)||0;
+  return{m,each,total,goal};
 }
 window.dQmPick=function(m){const r=document.querySelector(`input[name="d-qm"][value="${m}"]`);if(r&&!r.checked){r.checked=true;dQtyHint();prodDispatchEst();}};
 // 「更多設定」收起時，標題旁列出已設定的項目，避免忘記
@@ -4215,6 +4217,9 @@ window.dQtyHint=function(){
   if(qm.m==='total'&&qm.total){el.style.background='#E8F5E9';el.style.color='#1B5E20';
     const b=Math.floor(qm.total/n),r=qm.total%n;
     el.innerHTML=`合計 ${qm.total} 支平分給 ${n} 人：${r?`${ws.slice(0,r).join('、')} 各 ${b+1}，${ws.slice(r).join('、')||''}${n>r?` 各 ${b}`:''}`:`每人 ${b}`}。員工卡片會寫：<b>你要做 ${b}${r?'～'+(b+1):''} 支</b>`+(qm.total>R?`　<span style="color:#C62828">⚠ 合計超過剩餘 ${R}</span>`:`／剩餘 ${R}`);}
+  else if(qm.m==='goal'){if(!qm.goal){el.style.background='#FFF3E0';el.style.color='#E65100';el.innerHTML='請填這次要做的數量';}
+    else{el.style.background='#EDE7F6';el.style.color='#4527A0';
+      el.innerHTML=`員工卡片會寫：<b>這次大家一起做 ${qm.goal} 支</b>（訂單共 ${os.reduce((a,o)=>a+(o.qty||0),0)}）。${n} 人回報合計到 ${qm.goal} 支（95%），${n>1?'大家':'他'}就一起換下一張，剩下的之後再派。`+(qm.goal>R?`　<span style="color:#C62828">⚠ 超過剩餘 ${R}，會做到訂單做完為止</span>`:'');}}
   else if(qm.m!=='team'&&!q){el.style.background='#FFF3E0';el.style.color='#E65100';el.innerHTML='請填數量';}
   else if(q){el.style.background='#E8F5E9';el.style.color='#1B5E20';
     el.innerHTML=`員工卡片會寫：<b>你要做 ${q} 支</b>（每人各自）。${n} 人合計 ${q*n}／剩餘 ${R}`+(q*n>R?`　<span style="color:#C62828">⚠ 合計超過剩餘，先回報的先算，最後的人可能做不到 ${q}</span>`:'');}
@@ -4245,9 +4250,10 @@ window.createDispatch=async function(){
   const qm=dQmGet();
   if(qm.m==='each'&&!(qm.each>=1))return alert('請填「每人各做」的數量，或改選「大家一起做」');
   if(qm.m==='total'&&!(qm.total>=1))return alert('請填「合計」的數量，或改選「大家一起做」');
+  if(qm.m==='goal'&&!(qm.goal>=1))return alert('請填「大家一起做到」的數量，或改選「大家一起做完剩餘」');
   // 每人數量：合計平分時，除不盡的多 1 支給前面的人
   const qtyFor=wi=>qm.m==='each'?qm.each:qm.m==='total'?Math.floor(qm.total/selectedWorkers.length)+(wi<qm.total%selectedWorkers.length?1:0):null;
-  const customAssignQty=qm.m==='team'?null:1; // 只用來判斷有沒有填每人數量；實際數量看 qtyFor
+  const customAssignQty=qm.m==='team'||qm.m==='goal'?null:1; // goal＝大家一起做到 N 支（不分每人），也是一起做 // 只用來判斷有沒有填每人數量；實際數量看 qtyFor
   const multiDay=!!document.getElementById('d-multiday')?.checked;
   const freeAll=!!document.getElementById('d-free-order')?.checked; // 不用依序：員工直接看到（品名資料庫設定的也算）
   const maxDays=parseInt(document.getElementById('d-maxdays')?.value)||0;
@@ -4310,6 +4316,7 @@ window.createDispatch=async function(){
           assignQty:(customAssignQty!==null&&!isSameNameGroup)?myQ:remaining,
           qtyMode:customAssignQty!==null?'each':'left', // each＝每人各自要做的數量；left＝沒填，只是派工當時訂單剩餘量（大家一起做）
           ...(qm.m==='total'?{qtyTotal:qm.total}:{}),
+          ...(qm.m==='goal'?{teamGoal:qm.goal}:{}),
           ...((customAssignQty!==null&&isSameNameGroup)?{groupQty:myQ}:{}),
           batchId,
           groupName:isSameNameGroup?g.name:'', // 群組品名，供 worker.html grouped 顯示用
@@ -4325,7 +4332,7 @@ window.createDispatch=async function(){
   ldRecord(ids.map(id=>window.DB.orders.find(o=>o.id===id)?.name),effectiveDate,selectedWorkers,batchId,new Date().toISOString());
   document.getElementById('d-note').value='';
   document.getElementById('d-assign-qty').value='';
-  {const t=document.querySelector('input[name="d-qm"][value="team"]');if(t)t.checked=true;['d-each-qty','d-total-qty'].forEach(id=>{const e=document.getElementById(id);if(e)e.value='';});}
+  {const t=document.querySelector('input[name="d-qm"][value="team"]');if(t)t.checked=true;['d-each-qty','d-total-qty','d-goal-qty'].forEach(id=>{const e=document.getElementById(id);if(e)e.value='';});}
   {const m=document.getElementById('d-more');if(m)m.open=false;}
   dUntilInit();{const um=document.getElementById('d-until-must');if(um)um.checked=false;}
   {const pv=document.getElementById('d-preview');if(pv)pv.checked=false;}dPreviewVis();
@@ -4471,7 +4478,10 @@ function buildWorkerProgress(date){
       const left=Math.max(0,totalQty-allRep);
       const forced=orders.length&&orders.every(o=>o.forceDone||o.closed);
       // 跟員工手機一致：整張單（這道工序）已做完 → 完成；大家一起做 → 剩 5% 以內就算完成；有每人數量 → 自己做到數量
-      const done=forced||(totalQty>0&&left<=0)||(team?(totalQty>0&&left<=totalQty*0.05):(target>0&&rep>=target));
+      // 大家一起做到 N 支（teamGoal）：同一次派工（batchId）所有人回報合計到 95% 就算做完
+      const goal=Math.max(0,...list.map(d=>d.teamGoal||0));
+      const goalRep=goal?window.DB.dispatches.filter(x=>x.batchId===f.batchId&&list.some(d=>d.orderId===x.orderId)&&dStep(x)===step).reduce((a,x)=>a+(x.doneQty||0)+(x.defectQty||0)+(x.shortageQty||0),0):0;
+      const done=forced||(totalQty>0&&left<=0)||(goal?goalRep>=goal*0.95:team?(totalQty>0&&left<=totalQty*0.05):(target>0&&rep>=target));
       const seq=Math.min(...list.map(d=>d.sequence||d.priority||99));
       const sk=list.map(prepSortKey).sort()[0];
       const untils=list.filter(d=>d.untilTime).map(d=>({t:d.untilTime,must:!!d.untilMust})).sort((a,b)=>a.t.localeCompare(b.t));
@@ -4513,7 +4523,8 @@ function wpChip(g,compact,mv){
   const mvBtn=mv?`<span style="display:inline-flex;flex-direction:column;vertical-align:middle;margin-right:4px">
       <button class="btn btn-sm" title="往前" style="padding:0 5px;font-size:10px;line-height:13px" ${mv.first?'disabled':''} onclick="wpMove('${dueEsc(mv.w)}','${g.list[0].id}',-1)">▲</button>
       <button class="btn btn-sm" title="往後" style="padding:0 5px;font-size:10px;line-height:13px" ${mv.last?'disabled':''} onclick="wpMove('${dueEsc(mv.w)}','${g.list[0].id}',1)">▼</button></span>
-      ${!mv.first&&g.rep===0?`<button class="btn btn-sm" title="插單：排到最前面" style="padding:1px 6px;font-size:11px;margin-right:4px;color:#E65100;border-color:#FFB74D" onclick="wpTop('${dueEsc(mv.w)}','${g.list[0].id}')">⤒插單</button>`:''}`:'';
+      ${!mv.first&&g.rep===0?`<button class="btn btn-sm" title="插單：排到最前面" style="padding:1px 6px;font-size:11px;margin-right:4px;color:#E65100;border-color:#FFB74D" onclick="wpTop('${dueEsc(mv.w)}','${g.list[0].id}')">⤒插單</button>`:''}
+      ${!mv.last?`<button class="btn btn-sm" title="移到最後：前面的都做完才回來做這張" style="padding:1px 6px;font-size:11px;margin-right:4px;color:#555" onclick="wpBottom('${dueEsc(mv.w)}','${g.list[0].id}')">⤓移到最後</button>`:''}`:'';
   return(mv?'<span style="display:inline-flex;align-items:center">'+mvBtn:'')+`<span style="display:inline-block;background:${st.bg};color:${st.c};border:${g.current?2:1}px solid ${st.b};border-radius:8px;padding:${compact?'2px 8px':'4px 10px'};font-size:${compact?12:13}px;line-height:1.5">
     ${g.seq<99?`<b>${'①②③④⑤⑥⑦⑧⑨⑩'[g.seq-1]||g.seq+'.'}</b> `:''}<b>${dueEsc(g.name)}</b>${g.spec&&!compact?` <span style="font-size:11px">${dueEsc(g.spec)}</span>`:''} ${extra?`<span style="font-size:11px">${extra}</span> `:''}<b>${qty}</b>
     <span style="font-size:11px">${st.tag}</span>${until}${compact?'':last}${!compact&&g.rep===0&&!g.list.some(d=>d.groupReportedAt)?`<button class="btn btn-sm" title="刪除這張派工（還沒回報）" style="margin-left:6px;padding:0 6px;font-size:11px;line-height:16px;color:#C62828;border-color:#EF9A9A" onclick="wpDel('${g.list.map(d=>d.id).join(',')}')">✕ 刪除</button>`:''}</span>`+(mv?'</span>':'');
@@ -4572,6 +4583,19 @@ window.wpTop=async function(w,did){
   try{const b=db.batch();mvs.forEach((x,k)=>x.list.forEach(d=>{d.wOrder=k+1;b.update(db.collection('dispatches').doc(String(d.id)),{wOrder:k+1});}));await b.commit();}
   catch(e){console.warn(e);toast('更新失敗，請重試');return;}
   renderWorkerProgress();toast(`已插單：${w} 手機會先顯示「${g.name}」`);
+};
+// 移到最後：例如自己那份做完、其他人還沒回報 → 先做後面的工單，全部做完才回來（做到一半的會暫停）
+window.wpBottom=async function(w,did){
+  const date=document.getElementById('daily-date')?.value||twToday();
+  const r=buildWorkerProgress(date).find(x=>x.w===w)||buildWorkerProgress(twToday()).find(x=>x.w===w);if(!r)return;
+  const mvs=r.groups.filter(g=>!g.done&&!g.free);
+  const i=mvs.findIndex(g=>g.list.some(d=>String(d.id)===String(did)));if(i<0||i===mvs.length-1)return;
+  const g=mvs[i];
+  if(!confirm(g.rep>0?`把「${g.name}」移到 ${w} 最後面？\n這張已回報 ${g.rep}，會先暫停；${w} 手機會先做後面的工單，全部做完才回到這張（到時候如果已經做完就不會再出現）。`:`把「${g.name}」移到 ${w} 最後面？`))return;
+  mvs.splice(i,1);mvs.push(g);
+  try{const b=db.batch();mvs.forEach((x,k)=>x.list.forEach(d=>{d.wOrder=k+1;b.update(db.collection('dispatches').doc(String(d.id)),{wOrder:k+1});}));await b.commit();}
+  catch(e){console.warn(e);toast('更新失敗，請重試');return;}
+  renderWorkerProgress();toast(`已移到最後：${w} 手機會先做「${mvs[0].name}」`);
 };
 // 員工進度：幫這個人加派 → 到派工頁、先勾好這個人（日期跟每日記錄一樣，過去的日期改成今天）
 window.wpAdd=function(w){
