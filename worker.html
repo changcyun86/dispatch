@@ -2439,7 +2439,8 @@ function todayIncompleteGroups(myAll,today,pend){
     &&wd(d)<=today&&(wd(d)===today||(d.lastReportAt&&toTW(d.lastReportAt,false)===today)));
   const gm=[],gk={};
   rep.forEach(d=>{const k=d.isMerged?`${d.batchId}||${d.groupName||d.orderName}`:d.id;if(!gk[k]){gk[k]=[];gm.push(gk[k]);}gk[k].push(d);});
-  const inc=gm.filter(g=>!grpComplete(g));
+  // 管理員對「沒有料了」按知道了（nmReleased）→ 這個人放行，跳下一張（其他人不受影響）
+  const inc=gm.filter(g=>!grpComplete(g)&&!g.some(d=>d.nmReleased));
   // 插單／換單（2026/12）：管理員在「員工進度」把還沒開始的工單排到這張前面（wOrder 較小）→ 這張先暫停，等前面的做完再回來
   if(!pend)return inc;
   const wo=g=>{const a=g.map(d=>d.wOrder).filter(x=>x>0);return a.length?Math.min(...a):0;};

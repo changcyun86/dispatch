@@ -4505,7 +4505,7 @@ function buildWorkerProgress(date){
       // 大家一起做到 N 支（teamGoal）：同一次派工（batchId）所有人回報合計到 95% 就算做完
       const goal=Math.max(0,...list.map(d=>d.teamGoal||0));
       const goalRep=goal?window.DB.dispatches.filter(x=>x.batchId===f.batchId&&list.some(d=>d.orderId===x.orderId)&&dStep(x)===step).reduce((a,x)=>a+(x.doneQty||0)+(x.defectQty||0)+(x.shortageQty||0),0):0;
-      const done=forced||(totalQty>0&&left<=0)||(goal?goalRep>=goal*0.95:team?(totalQty>0&&left<=totalQty*0.05):(target>0&&rep>=target));
+      const done=forced||list.some(d=>d.nmReleased)||(totalQty>0&&left<=0)||(goal?goalRep>=goal*0.95:team?(totalQty>0&&left<=totalQty*0.05):(target>0&&rep>=target));
       const seq=Math.min(...list.map(d=>d.sequence||d.priority||99));
       const sk=list.map(prepSortKey).sort()[0];
       const untils=list.filter(d=>d.untilTime).map(d=>({t:d.untilTime,must:!!d.untilMust})).sort((a,b)=>a.t.localeCompare(b.t));
@@ -4729,7 +4729,7 @@ function renderNoMatAlert(){
   if(!rows.length){el.innerHTML='';return;}
   el.innerHTML=`<div style="background:#FFEBEE;border:2px solid #E53935;border-radius:8px;padding:8px 12px;margin-top:8px;font-size:13px">
     <div style="font-weight:700;color:#C62828;margin-bottom:2px">📦 員工回報「沒有料了」（${rows.length}）</div>
-    <div style="font-size:12px;color:#888;margin-bottom:4px">系統記錄這張單還沒做完，所以員工的下一張工單還沒出現。多半是有人沒回報：幫他補登數量（調整），或確認沒料了就強制完成。</div>
+    <div style="font-size:12px;color:#888;margin-bottom:4px">系統記錄這張單還沒做完，所以員工的下一張工單還沒出現。按「知道了」會讓說沒料的人先做下一張（還沒回報的人照樣停在這張）；料真的不夠、整張不做了就按「強制完成」。</div>
     ${rows.map(r=>{const o=r.o,d0=r.d0;
       const who=r.list.map(x=>`${dueEsc(x.worker)}（${wpTime(x.noMaterialAt)}）`).join('、');
       const done=[...new Map(window.DB.dispatches.filter(x=>x.orderId===d0.orderId&&dStep(x)===r.step&&nmRep(x)>0).map(x=>[x.worker,0])).keys()]
@@ -4743,7 +4743,7 @@ function renderNoMatAlert(){
             :`<span style="color:#888">沒有找到沒回報的人（可能是料真的不夠，或有人少報）</span>`}
           <span style="margin-left:auto;display:flex;gap:6px">
             <button class="btn btn-sm btn-danger" onclick="forceCompleteOrder('${o.id}')">強制完成</button>
-            <button class="btn btn-sm" onclick="noMatOk('${r.list.map(x=>x.id).join(',')}')">知道了</button></span></div></div>`;}).join('')}
+            <button class="btn btn-sm" title="按了之後，說沒料的人會跳到下一張工單；還沒回報的人照樣停在這張" onclick="noMatOk('${r.list.map(x=>x.id).join(',')}')">知道了，讓${r.list.length>1?'他們':'他'}做下一張</button></span></div></div>`;}).join('')}
   </div>`;
 }
 // ══ 員工重複打卡（2026/12）══════════════════════════════════════════
@@ -5344,10 +5344,10 @@ window.repunchUndo=async function(id){
 };
 window.noMatOk=async function(ids){
   for(const id of String(ids).split(',')){
-    try{await db.collection('dispatches').doc(id).update({noMaterialOpen:firebase.firestore.FieldValue.delete(),noMaterialDoneAt:new Date().toISOString(),noMaterialDoneBy:confirmerName()});}catch(e){toast('更新失敗，請重試');return;}
-    const d=window.DB.dispatches.find(x=>String(x.id)===id);if(d)delete d.noMaterialOpen;
+    try{await db.collection('dispatches').doc(id).update({noMaterialOpen:firebase.firestore.FieldValue.delete(),noMaterialDoneAt:new Date().toISOString(),noMaterialDoneBy:confirmerName(),nmReleased:true});}catch(e){toast('更新失敗，請重試');return;}
+    const d=window.DB.dispatches.find(x=>String(x.id)===id);if(d){delete d.noMaterialOpen;d.nmReleased=true;}
   }
-  renderNoMatAlert();toast('已收起（員工的工單仍要等這張單做完才會解鎖）');
+  renderNoMatAlert();try{renderWorkerProgress();}catch(e){}toast('已放行：說沒料的人會跳到下一張工單（還沒回報的人照樣停在這張）');
 };
 window.noReportOk=async function(id){
   try{await db.collection('dispatches').doc(String(id)).update({noReportOk:true});const d=window.DB.dispatches.find(x=>String(x.id)===String(id));if(d)d.noReportOk=true;renderNoReportAlert();toast('已確認，不再提醒');}
