@@ -4282,6 +4282,28 @@ window.createDispatch=async function(){
     if(!groups[key])groups[key]={name:o.name,spec:o.spec||'',price:o.price||0,orders:[],steps:orderSteps(o),step:grpStepOf(key,o)};
     groups[key].orders.push(o);
   });
+  // 2026/12：同一個人、同一天、同品名已經有還沒回報的工單 → 提醒；可以併進原本那組（員工手機只有一張卡片）
+  const mergeTo={}; // `${gkey}|${worker}` → 原本那組的 batchId
+  {const rep=d=>(d.doneQty||0)+(d.defectQty||0)+(d.shortageQty||0);
+   const hits=[];
+   for(const [gkey,g] of Object.entries(groups))for(const w of selectedWorkers){
+     const ex=window.DB.dispatches.filter(d=>d.worker===w&&dispWorkDate(d)===effectiveDate&&(d.orderName||'')===g.name&&(d.orderSpec||'')===g.spec
+       &&dStep(d)===(g.step||0)&&!rep(d)&&!d.groupReportedAt&&!d.noReportOk&&!d.forceHidden);
+     if(ex.length)hits.push({gkey,g,w,ex});}
+   if(hits.length){
+     const lines=hits.map(h=>`・${h.w}：${h.g.name}${h.g.spec?' '+h.g.spec:''}（${[...new Set(h.ex.map(d=>d.orderNo||d.orderId))].join('、')}）`).join('\n');
+     const day=effectiveDate===toTW(new Date().toISOString(),false)?'今天':effectiveDate;
+     // 可以合併：這次是「大家一起做完剩餘」，原本那組也是（沒有每人數量／目標數）
+     const canMerge=qm.m==='team'&&!multiDay&&hits.every(h=>h.ex.every(d=>d.qtyMode!=='each'&&!d.groupQty&&!d.teamGoal&&!d.multiDay));
+     if(canMerge&&confirm(`以下員工${day}已經有同品名的工單（還沒回報）：\n\n${lines}\n\n要併進原本那組嗎？\n按「確定」：併成一張卡片，員工一次回報，數量從最早的訂單開始分配\n按「取消」：看其他選項`)){
+       for(const h of hits){
+         const b=h.ex.map(d=>d.batchId).filter(Boolean).sort().pop();if(!b)continue;
+         mergeTo[`${h.gkey}|${h.w}`]=b;
+         for(const d of window.DB.dispatches.filter(d=>d.worker===h.w&&d.batchId===b&&!d.isMerged)){
+           await db.collection('dispatches').doc(String(d.id)).update({isMerged:true,groupName:h.g.name});d.isMerged=true;d.groupName=h.g.name;}
+       }
+     }else if(!confirm(`以下員工${day}已經有同品名的工單（還沒回報）：\n\n${lines}\n\n再派一次，員工手機會出現兩張分開的卡片，要分開回報（第一張報滿才會跳到第二張），容易搞混。\n\n還是要分開派嗎？\n按「確定」：分開派\n按「取消」：不派，回去調整`))return;
+   }}
   // 每組每張訂單各自建立一筆 dispatch，共用 batchId
   const prioMap=grpPrioMap(); // 排列順序（priority）：有勾「依此順序排列」才寫入
   // 依「已選訂單」區塊的先後建立（員工端照建立先後排列 → 這就是做的順序）
@@ -4301,9 +4323,11 @@ window.createDispatch=async function(){
       const remaining=sx?stepLeft(o,g.step,g.steps.length):Math.max(0,o.qty-((o.done||0)+(o.defect||0)+(o.shortage||0)));
       for(const [wi,worker] of selectedWorkers.entries()){
         const myQ=qtyFor(wi);
+        const mb=mergeTo[`${gkey}|${worker}`]; // 併進原本那組
+        if(mb&&window.DB.dispatches.some(d=>d.worker===worker&&d.batchId===mb&&d.orderId===o.id))continue; // 原本那組已經有這張訂單
         await saveDispatch({
           id:genId('D'),
-          isMerged:isSameNameGroup,  // 標記屬於同品名合併群組
+          isMerged:isSameNameGroup||!!mb,  // 標記屬於同品名合併群組
           isReDispatch,
           orderId:o.id,
           orderName:o.name,
@@ -4318,8 +4342,8 @@ window.createDispatch=async function(){
           ...(qm.m==='total'?{qtyTotal:qm.total}:{}),
           ...(qm.m==='goal'?{teamGoal:qm.goal}:{}),
           ...((customAssignQty!==null&&isSameNameGroup)?{groupQty:myQ}:{}),
-          batchId,
-          groupName:isSameNameGroup?g.name:'', // 群組品名，供 worker.html grouped 顯示用
+          batchId:mb||batchId,
+          groupName:isSameNameGroup||mb?g.name:'', // 群組品名，供 worker.html grouped 顯示用
           doneQty:0,defectQty:0,shortageQty:0,
           note,effectiveDate,sequence,status:'待完成',createdAt:now,
           ...multiFields,
