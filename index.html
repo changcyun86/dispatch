@@ -611,9 +611,7 @@ textarea{resize:vertical;min-height:70px}
         <div><label>起始日期</label><input type="date" id="tpc-from" style="width:auto"></div>
         <div><label>結束日期</label><input type="date" id="tpc-to" style="width:auto"></div>
         <div><label>臨時工</label><select id="tpc-worker" style="width:auto"><option value="">全部臨時工</option></select></div>
-        <div><label>計薪方式</label><select id="tpc-type" style="width:auto"><option value="">全部</option><option value="hour">只看時薪</option><option value="day">只看日薪</option><option value="piece">只看計件</option></select></div>
         <button class="btn btn-primary btn-sm" onclick="tpcCalc()">查詢</button>
-        <button class="btn btn-sm" style="background:#E8F5E9;color:#2E7D32;border-color:#A5D6A7" onclick="tpcExport()">↓ 匯出 Excel</button>
       </div>
       <div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap;align-items:center"><span style="font-size:12px;color:#888">快速選擇：</span>
         <button class="btn btn-sm" onclick="tpcQuick('m0')">本月</button><button class="btn btn-sm" onclick="tpcQuick('m-1')">上月</button><button class="btn btn-sm" onclick="tpcQuick('w')">本期（週五發薪）</button></div>
@@ -7691,9 +7689,9 @@ window.psItem=(w,list,i,k,v)=>{
 };
 window.psToggle=w=>{PS.open=PS.open===w?null:w;psRender();};
 // ── 列印：勾選員工、可合併在同一張（2026/12）──
-const PRSEL={ps:new Set(),tp:new Set()};let _prK='';
+const PRSEL={ps:new Set(),tp:new Set(),tpc:new Set()};let _prK='';
 const PRMERGE=(()=>{try{return JSON.parse(localStorage.getItem('prMerge')||'{}');}catch(e){return{};}})();
-const prRerender=k=>k==='ps'?psRender():tpRender();
+const prRerender=k=>k==='ps'?psRender():k==='tpc'?tpcRender():tpRender();
 window.prSel=(k,w,on)=>{if(on)PRSEL[k].add(w);else PRSEL[k].delete(w);prRerender(k);};
 window.prSelAll=(k,on,ws)=>{PRSEL[k]=new Set(on?ws:[]);prRerender(k);};
 window.prMergeSet=(k,on)=>{PRMERGE[k]=!!on;try{localStorage.setItem('prMerge',JSON.stringify(PRMERGE));}catch(e){}};
@@ -8070,33 +8068,57 @@ function tpcSlips(R){
 }
 window.tpcCalc=async function(){
   if(TPC.busy)return;TPC.busy=true;
-  try{
-    const R=await tpcLoad();if(!R)return;
-    const tf=document.getElementById('tpc-type').value;
-    const slips=tpcSlips(R).map(s=>({s,days:s.days.filter(d=>!tf||d.type===tf)})).filter(x=>x.days.length||!tf);
-    const box=document.getElementById('tpc-body');
-    if(!slips.length){box.innerHTML='<div class="card" style="color:#aaa">這段期間沒有符合的紀錄</div>';return;}
-    const tot={mins:0,amt:0};
-    box.innerHTML=`<div class="card" style="padding:0"><div style="padding:8px 12px;font-size:13px;color:#555">${R.from} ～ ${R.to}${tf?'　只看'+TP_TYPES[tf]:''}</div><div class="tbl-wrap"><table class="tbl" style="min-width:640px"><thead><tr>
-      <th>臨時工</th><th class="col-num">天數</th><th class="col-num">時薪工時</th><th class="col-num">計件</th><th class="col-num">日薪</th><th class="col-num">時薪</th>${tf?'':'<th class="col-num">耗材／飲料</th>'}<th class="col-num">${tf?'小計':'實領'}</th></tr></thead><tbody>
-      ${slips.map(({s,days})=>{const a=t=>days.filter(d=>d.type===t).reduce((x,d)=>x+d.amount,0),m=days.filter(d=>d.type==='hour').reduce((x,d)=>x+(d.mins||0),0);
-        const L=k=>s.lines.filter(l=>l.label.startsWith(k)).reduce((x,l)=>x+l.amount,0),net=tf?days.reduce((x,d)=>x+d.amount,0):s.net;
-        tot.mins+=m;tot.amt+=net;const warn=days.filter(d=>d.warn).length;
-        return`<tr><td style="font-weight:600">${MAT.esc(s.worker)}${warn?` <span style="color:#C62828;font-size:11px">⚠ ${warn} 天待處理</span>`:''}</td><td class="col-num">${days.length}</td>
-          <td class="col-num">${m?tpHM(m):''}</td><td class="col-num">${psFmt(a('piece'))}</td><td class="col-num">${psFmt(a('day'))}</td><td class="col-num">${psFmt(a('hour'))}</td>
-          ${tf?'':`<td class="col-num" style="color:#C62828">${psFmt(L('耗材')+L(DRINK_NAME))}</td>`}<td class="col-num" style="font-weight:700">${psFmt(net)}</td></tr>`;}).join('')}
-      <tr style="background:#fafafa;font-weight:700"><td>合計</td><td></td><td class="col-num">${tot.mins?tpHM(tot.mins):''}</td><td colspan="${tf?3:4}"></td><td class="col-num">${psFmt(tot.amt)}</td></tr>
-      </tbody></table></div></div>`;
-  }finally{TPC.busy=false;}
+  try{const R=await tpcLoad();if(!R)return;TPC.wf=document.getElementById('tpc-worker').value;tpcRender();}
+  finally{TPC.busy=false;}
 };
-window.tpcExport=async function(){
-  const R=await tpcLoad();if(!R)return;
-  const tf=document.getElementById('tpc-type').value,wf=document.getElementById('tpc-worker').value;
-  const slips=tpcSlips(R);
-  const sh=tpSheets(slips,tf);
-  if(sh[0].data.length<2)return alert('這段期間沒有符合的紀錄');
-  downloadXlsx(`臨時工薪資-${wf||'全部'}${tf?'-'+TP_TYPES[tf]:''}-${R.from}~${R.to}.xlsx`,sh);
-  toast('已匯出');tpcCalc();
+// 自訂期間：版面跟週薪資單一樣（勾選、明細、列印、匯出）
+function tpcRender(){
+  const box=document.getElementById('tpc-body'),R=TPC.R;if(!box||!R)return;
+  const tws=tpWorkers(R).filter(w=>!TPC.wf||w===TPC.wf),slips=tws.map(w=>tpCompute(w,R));
+  if(!slips.length){box.innerHTML='<div class="card" style="color:#aaa">這段期間沒有臨時工的紀錄</div>';return;}
+  const tot=slips.reduce((a,s)=>a+s.net,0);
+  box.innerHTML=`<div class="card"><div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">
+      <div style="font-size:14px;font-weight:600">${tpMD(R.from)}（${tpWdName(R.from)}）～ ${tpMD(R.to)}（${tpWdName(R.to)}）　<span style="font-weight:400;color:#555;font-size:13px">${slips.length} 人，合計 ${psFmt(tot)}</span></div>
+      <div style="margin-left:auto;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+        <button class="btn btn-sm" style="background:#E8F5E9;color:#2E7D32;border-color:#A5D6A7" onclick="tpcExport()">↓ 匯出 Excel</button>
+        ${prBar('tpc',tws,'tpcPrint','列印全部')}
+      </div></div>
+      <div style="font-size:11px;color:#888;margin-top:4px">自訂期間不含週薪資單裡手動填的加扣項目；要改計薪方式或下班時間可在「明細」裡改（會改到打卡紀錄）。</div></div>
+    <div class="card" style="padding:0"><div class="tbl-wrap"><table class="tbl" style="min-width:640px"><thead><tr>
+    ${prHead('tpc',tws)}<th>臨時工</th><th class="col-num">天數</th><th class="col-num">計件</th><th class="col-num">日薪</th><th class="col-num">時薪</th><th class="col-num">耗材／飲料</th><th class="col-num">實領</th><th></th></tr></thead><tbody>
+    ${slips.map(s=>{const L=k=>s.lines.filter(l=>l.label.startsWith(k)).reduce((a,l)=>a+l.amount,0);
+      return`<tr>${prCell('tpc',s.worker)}<td style="font-weight:600">${MAT.esc(s.worker)}${s.warn?` <span style="color:#C62828;font-size:11px">⚠ ${s.warn} 天待處理</span>`:''}</td>
+      <td class="col-num">${s.days.length}</td><td class="col-num">${psFmt(L('計件'))}</td><td class="col-num">${psFmt(L('日薪'))}</td><td class="col-num">${psFmt(L('時薪'))}</td>
+      <td class="col-num" style="color:#C62828">${psFmt(L('耗材')+L(DRINK_NAME))}</td><td class="col-num" style="font-weight:700">${psFmt(s.net)}</td>
+      <td style="white-space:nowrap"><button class="btn btn-sm" onclick="tpcToggle('${MAT.esc(s.worker)}')">${TPC.open===s.worker?'收合':'明細'}</button>
+        <button class="btn btn-sm" onclick="tpcPrint('${MAT.esc(s.worker)}')">列印</button></td></tr>
+      ${TPC.open===s.worker?`<tr><td colspan="9" style="background:#fafafa">${tpEditor(s,false,true)}</td></tr>`:''}`;}).join('')}
+    </tbody></table></div></div>`;
+}
+window.tpcToggle=w=>{TPC.open=TPC.open===w?null:w;tpcRender();};
+window.tpcPrint=function(only){
+  const R=TPC.R;if(!R)return;_prK=only?'':'tpc';
+  const ws=tpWorkers(R).filter(w=>!TPC.wf||w===TPC.wf);
+  const slips=prList('tpc',only,ws).map(w=>tpCompute(w,R));
+  if(!slips.length)return alert('沒有可列印的薪資單');
+  const w=window.open('','_blank','width=1000,height=800');
+  w.document.write(`<!DOCTYPE html><html><head><meta charset="UTF-8"><title>臨時工薪資 ${R.from}~${R.to}</title><style>
+    body{font-family:'Microsoft JhengHei',sans-serif;margin:0;padding:10px}${PS_CSS}
+    .page{display:flex;gap:10px;align-items:flex-start}.page+.page{page-break-before:always}
+    .col.l{width:42%}.col.r{width:58%}
+    @page{size:A4;margin:8mm}@media print{button{display:none}}${prCss(_prK)}</style></head><body>
+    ${slips.map(tpPageHtml).join('')}
+    <div style="text-align:right;margin-top:10px"><button onclick="window.print()">列印</button></div></body></html>`);
+  w.document.close();
+  setTimeout(()=>w.print(),500);
+};
+window.tpcExport=function(){
+  const R=TPC.R;if(!R)return;
+  const ws=tpWorkers(R).filter(w=>!TPC.wf||w===TPC.wf);
+  const slips=prList('tpc','',ws).map(w=>tpCompute(w,R));
+  if(!slips.length)return alert('這段期間沒有紀錄');
+  downloadXlsx(`臨時工薪資-${TPC.wf||'全部'}-${R.from}~${R.to}.xlsx`,tpSheets(slips,''));
+  toast('已匯出');
 };
 function tpRender(){
   const body=document.getElementById('tp-body');if(!body||!TP.payday||!TP.ready)return;
@@ -8122,17 +8144,17 @@ function tpRender(){
     </tbody></table></div></div>`:`<div class="card" style="color:#aaa">${noTemp?'還沒有設定臨時工：請到「設定 → 員工薪資資料」按「編輯」，勾選「臨時工」並填日薪、時薪。':'這一期沒有臨時工的出勤、加工或耗材紀錄'}</div>`}`;
 }
 window.tpToggle=w=>{TP.open=TP.open===w?null:w;tpRender();};
-function tpEditor(s,locked){
-  const w=MAT.esc(s.worker),dis=locked?'disabled':'';
+function tpEditor(s,locked,cust){
+  const w=MAT.esc(s.worker),dis=locked?'disabled':'',cx=cust?',1':'';
   const rows=s.days.map(d=>`<tr>
     <td style="white-space:nowrap">${d.date.slice(5).replace('-','/')}（${'日一二三四五六'[tpWd(d.date)]}）</td>
-    <td>${locked||!d.hasCi?TP_TYPES[d.type]:`<select style="width:auto;margin:0;padding:2px 4px" onchange="tpSetType('${w}','${d.date}',this.value)">${Object.entries(TP_TYPES).map(([k,v])=>`<option value="${k}" ${d.type===k?'selected':''}>${v}</option>`).join('')}</select>`}</td>
+    <td>${locked||!d.hasCi?TP_TYPES[d.type]:`<select style="width:auto;margin:0;padding:2px 4px" onchange="tpSetType('${w}','${d.date}',this.value${cx})">${Object.entries(TP_TYPES).map(([k,v])=>`<option value="${k}" ${d.type===k?'selected':''}>${v}</option>`).join('')}</select>`}</td>
     <td style="font-size:12px">${MAT.esc(d.detail)}
       ${d.type==='piece'&&d.work.length?`<div style="color:#666">${d.work.map(r=>`${MAT.esc(r.name)}${r.spec?' '+MAT.esc(r.spec):''}${r.step?'〔'+MAT.esc(r.step)+'〕':''} ${r.qty}×$${r.price}`).join('<br>')}</div>`:''}
       ${d.pieceIgnored?`<div style="color:#888">（當天回報加工 $${d.pieceIgnored}，${TP_TYPES[d.type]}不計加工費）</div>`:''}
       ${d.warn?`<div style="color:#C62828">⚠ ${MAT.esc(d.warn)}</div>`:''}
       ${d.note&&!locked?`<div style="color:#E65100">⚑ ${MAT.esc(d.note)}</div>`:''}
-      ${!locked&&d.type==='hour'&&d.hasCi&&d.inTime?`<div style="margin-top:2px">下班時間 <input type="time" value="${MAT.esc(String(d.outTime||'').slice(0,5))}" onchange="tpSetOut('${w}','${d.date}',this.value)" style="width:auto;margin:0;padding:1px 4px">${d.outTime&&!d.outManual?'<span style="color:#999">（*最後一次回報時間）</span>':''}</div>`:''}
+      ${!locked&&d.type==='hour'&&d.hasCi&&d.inTime?`<div style="margin-top:2px">下班時間 <input type="time" value="${MAT.esc(String(d.outTime||'').slice(0,5))}" onchange="tpSetOut('${w}','${d.date}',this.value${cx})" style="width:auto;margin:0;padding:1px 4px">${d.outTime&&!d.outManual?'<span style="color:#999">（*最後一次回報時間）</span>':''}</div>`:''}
     </td>
     <td class="col-num" style="font-weight:600">${psFmt(d.amount)}${d.raw!==d.amount?`<div style="font-size:10px;color:#aaa">${d.raw}</div>`:''}</td></tr>`).join('');
   const adj=s.adj.map((i,idx)=>`<div style="display:flex;gap:6px;margin-bottom:4px"><input value="${MAT.esc(i.label)}" ${dis} placeholder="名稱（借支等）" onchange="tpAdj('${w}',${idx},'label',this.value)" style="flex:2">
@@ -8145,26 +8167,26 @@ function tpEditor(s,locked){
     <div><div style="font-size:12px;color:#555;margin-bottom:4px">每日明細（預設：${TP_TYPES[s.rates.def]}；日薪 $${s.rates.day}、時薪 $${s.rates.hour}）</div>
       <table class="tbl" style="font-size:13px"><thead><tr><th>日期</th><th>方式</th><th>內容</th><th class="col-num">金額</th></tr></thead><tbody>${rows||'<tr><td colspan="4" style="color:#aaa">無</td></tr>'}</tbody></table>
       <div style="font-size:11px;color:#888;margin-top:4px">時薪：早於規定上班時間從規定時間起算，扣午休 12:00–13:00；每天金額無條件進位到元。</div></div>
-    <div><div style="font-size:12px;color:#555;margin-bottom:4px">本週加扣（借支等，扣款填負數）</div>${adj}
+    <div>${cust?'':`<div style="font-size:12px;color:#555;margin-bottom:4px">本週加扣（借支等，扣款填負數）</div>${adj}
       ${locked?'':`<button class="btn btn-sm" onclick="tpAdj('${w}',0,'add')">＋ 新增</button>`}
-      <div style="font-size:12px;color:#555;margin:12px 0 4px">代訂飲料</div>${drinks}
+      <div style="font-size:12px;color:#555;margin:12px 0 4px">代訂飲料</div>${drinks}`}
       <div style="margin-top:12px">${tpSlipHtml(s)}</div></div></div>`;
 }
-window.tpSetType=async function(w,date,v){
-  if(TP.doc&&TP.doc.status==='locked')return;
+window.tpSetType=async function(w,date,v,cust){
+  if(!cust&&TP.doc&&TP.doc.status==='locked')return;
   const info=EMPINFO.byName[w]||{};
   if(v==='day'&&!info.dayRate&&!confirm(`${w} 還沒設定日薪金額，仍要改成日薪？`))return tpRender();
   if(v==='hour'&&!info.hourRate&&!confirm(`${w} 還沒設定時薪金額，仍要改成時薪？`))return tpRender();
   try{await db.collection('checkins').doc(`CI-${w}-${date}`).update({payType:v});
-    const c=(window.DB.checkins||[]).find(x=>x.worker===w&&x.date===date);if(c)c.payType=v;tpRender();}
+    const c=(window.DB.checkins||[]).find(x=>x.worker===w&&x.date===date);if(c)c.payType=v;tpRender();tpcRender();}
   catch(e){toast('更新失敗：'+(e.message||e));}
 };
-window.tpSetOut=async function(w,date,v){
-  if(TP.doc&&TP.doc.status==='locked'||!/^\d{2}:\d{2}$/.test(v||''))return;
+window.tpSetOut=async function(w,date,v,cust){
+  if(!cust&&TP.doc&&TP.doc.status==='locked'||!/^\d{2}:\d{2}$/.test(v||''))return;
   const c=(window.DB.checkins||[]).find(x=>x.worker===w&&x.date===date);
   if(c&&c.inTime&&v<=String(c.inTime).slice(0,5))return alert('下班時間要晚於上班時間 '+c.inTime);
   try{await db.collection('checkins').doc(`CI-${w}-${date}`).update({outTime:v,outManual:true,outByAdmin:true});
-    if(c){c.outTime=v;c.outManual=true;}tpRender();toast(`已補登 ${w} ${date} 下班 ${v}`);}
+    if(c){c.outTime=v;c.outManual=true;}tpRender();tpcRender();toast(`已補登 ${w} ${date} 下班 ${v}`);}
   catch(e){toast('更新失敗：'+(e.message||e));}
 };
 window.tpAdj=async function(w,i,k,v){
@@ -8184,7 +8206,7 @@ window.tpDrinkWaive=async function(w,date,waive){
 const tpMD=d=>`${Number(d.slice(5,7))}/${Number(d.slice(8))}`;
 function tpSlipHtml(s){
   const rows=s.lines.map(l=>`<tr><td>${MAT.esc(l.label)}</td><td class="n">${psFmt(l.amount)}</td></tr>`).join('');
-  return`<table class="slip"><tr class="h"><td>${MAT.esc(s.worker)}（臨時）</td><td class="n">發薪日 ${tpMD(s.payday)}</td></tr>
+  return`<table class="slip"><tr class="h"><td>${MAT.esc(s.worker)}（臨時）</td><td class="n">${s.payday?'發薪日 '+tpMD(s.payday):'自訂期間'}</td></tr>
     <tr><td colspan="2">期間 ${tpMD(s.from)}～${tpMD(s.to)}</td></tr>${rows}
     <tr class="b"><td>實領</td><td class="n">${psFmt(s.net)}</td></tr></table>`;
 }
