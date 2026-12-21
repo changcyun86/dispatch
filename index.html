@@ -8162,14 +8162,15 @@ function tpEditor(s,locked,cust){
       ${locked?'':`<button class="btn btn-sm" onclick="tpAdj('${w}',${idx},'del')">✕</button>`}</div>`).join('')||'<div style="font-size:12px;color:#aaa">無</div>';
   const drinks=(s.drinks||[]).map(x=>`<div style="display:flex;gap:8px;align-items:center;font-size:12px;margin-bottom:3px">
       <span style="width:90px;${x.waived?'text-decoration:line-through;color:#aaa':''}">${x.date}</span><span style="color:${x.waived?'#aaa':'#C62828'}">${x.waived?'已取消':psFmt(drinkPrice())}</span>
-      ${locked?'':`<button class="btn btn-sm" onclick="tpDrinkWaive('${w}','${x.date}',${x.waived?'false':'true'})">${x.waived?'恢復':'取消'}</button>`}</div>`).join('')||'<div style="font-size:12px;color:#aaa">無</div>';
+      ${locked?'':`<button class="btn btn-sm" onclick="tpDrinkWaive('${w}','${x.date}',${x.waived?'false':'true'}${cx})">${x.waived?'恢復':'取消'}</button>`}</div>`).join('')||'<div style="font-size:12px;color:#aaa">無</div>';
   return`<div style="display:grid;grid-template-columns:minmax(320px,3fr) minmax(240px,2fr);gap:16px;padding:6px 0">
     <div><div style="font-size:12px;color:#555;margin-bottom:4px">每日明細（預設：${TP_TYPES[s.rates.def]}；日薪 $${s.rates.day}、時薪 $${s.rates.hour}）</div>
       <table class="tbl" style="font-size:13px"><thead><tr><th>日期</th><th>方式</th><th>內容</th><th class="col-num">金額</th></tr></thead><tbody>${rows||'<tr><td colspan="4" style="color:#aaa">無</td></tr>'}</tbody></table>
       <div style="font-size:11px;color:#888;margin-top:4px">時薪：早於規定上班時間從規定時間起算，扣午休 12:00–13:00；每天金額無條件進位到元。</div></div>
     <div>${cust?'':`<div style="font-size:12px;color:#555;margin-bottom:4px">本週加扣（借支等，扣款填負數）</div>${adj}
       ${locked?'':`<button class="btn btn-sm" onclick="tpAdj('${w}',0,'add')">＋ 新增</button>`}
-      <div style="font-size:12px;color:#555;margin:12px 0 4px">代訂飲料</div>${drinks}`}
+`}
+      <div style="font-size:12px;color:#555;margin:${cust?0:12}px 0 4px">代訂飲料${locked?'':'（按「取消」就不扣這天的飲料錢）'}</div>${drinks}
       <div style="margin-top:12px">${tpSlipHtml(s)}</div></div></div>`;
 }
 window.tpSetType=async function(w,date,v,cust){
@@ -8197,11 +8198,12 @@ window.tpAdj=async function(w,i,k,v){
   try{await db.collection('tempPayslips').doc(TP.payday).set({payday:TP.payday,status:'draft',overrides:{[w]:{adj:arr}}},{merge:true});}
   catch(e){toast('儲存失敗，請重試');}
 };
-window.tpDrinkWaive=async function(w,date,waive){
-  if(TP.doc&&TP.doc.status==='locked')return;
-  TP.waive[w+'|'+date]=!!waive;tpRender();
+window.tpDrinkWaive=async function(w,date,waive,cust){
+  if(!cust&&TP.doc&&TP.doc.status==='locked')return;
+  const c=(window.DB.checkins||[]).find(x=>x.worker===w&&x.date===date),old=c?c.drinkWaived:undefined;
+  TP.waive[w+'|'+date]=!!waive;if(c)c.drinkWaived=!!waive;tpRender();tpcRender();
   try{await db.collection('checkins').doc(`CI-${w}-${date}`).update({drinkWaived:!!waive});}
-  catch(e){delete TP.waive[w+'|'+date];tpRender();toast('更新失敗，請重試');}
+  catch(e){delete TP.waive[w+'|'+date];if(c)c.drinkWaived=old;tpRender();tpcRender();toast('更新失敗，請重試');}
 };
 const tpMD=d=>`${Number(d.slice(5,7))}/${Number(d.slice(8))}`;
 function tpSlipHtml(s){
