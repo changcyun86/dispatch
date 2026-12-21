@@ -7880,12 +7880,12 @@ const tpHM=m=>`${Math.floor(m/60)}:${String(Math.round(m%60)).padStart(2,'0')}`;
 const tpCeil=x=>Math.ceil(Math.floor(x*100+1e-6)/100-1e-9)||0; // 先截到小數兩位，再無條件進位到元（1409.17→1410）
 // 時薪工時（分鐘）；沒有下班時間 → null
 // 時薪計算時間（2026/12）：上班往後取到整點／半點（7:54→8:00、18:21→18:30，早到的不算），
-// 下班往前取到整點／半點（17:04→17:00、21:03→21:00）；要多算請管理員改下班時間（例 21:25 改 21:30）
+// 下班往前取到整點／半點（17:04→17:00、21:03→21:00），但差 5 分鐘內算滿（16:59→17:00）；要多算請管理員改下班時間（例 21:25 改 21:30）
 function tpSpan(c){
   if(!c||!c.inTime||!c.outTime)return null;
   const cf=WC.conf(c.date);
-  const st=Math.max(Math.ceil(tpMin(c.inTime)/30)*30,tpMin(cf.start)),en=Math.floor(tpMin(c.outTime)/30)*30;
-  return{st,en,odd:tpMin(c.outTime)%30>=15}; // odd：下班超過整點／半點 15 分以上，提醒管理員自行判斷
+  const st=Math.max(Math.ceil(tpMin(c.inTime)/30)*30,tpMin(cf.start)),om=tpMin(c.outTime),en=Math.floor((om+5)/30)*30; // 差 5 分鐘內算滿：16:55～16:59→17:00
+  return{st,en,odd:om%30>=15&&om%30<25}; // odd：下班超過整點／半點 15 分以上，提醒管理員自行判斷
 }
 function tpMinutes(c){
   const p=tpSpan(c);if(!p)return null;
