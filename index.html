@@ -7687,6 +7687,7 @@ window.psItem=(w,list,i,k,v)=>{
   if(k==='del')arr.splice(i,1);else if(k==='add')arr.push({label:'',amount:0});else arr[i][k]=k==='amount'?(Number(v)||0):v;
   psOv(w,{[list]:arr});
 };
+const psSumL=(arr,k)=>arr.reduce((a,s)=>a+((s.lines.find(l=>l.label===k)||{}).amount||0),0);
 window.psToggle=w=>{PS.open=PS.open===w?null:w;psRender();};
 // ── 列印：勾選員工、可合併在同一張（2026/12）──
 const PRSEL={ps:new Set(),tp:new Set(),tpc:new Set()};let _prK='';
@@ -7702,6 +7703,15 @@ function prCell(k,w){return`<td><input type="checkbox" style="width:auto;margin:
 function prBar(k,ws,fn,allTxt){const n=prPicked(k,ws).length;
   return`<label style="display:inline-flex;align-items:center;gap:4px;margin:0;font-size:13px;font-weight:400;cursor:pointer" title="不分頁，多人接著印，印出來再自己剪開"><input type="checkbox" style="width:auto;margin:0" ${PRMERGE[k]?'checked':''} onchange="prMergeSet('${k}',this.checked)"> 多人印在同一張</label>
     <button class="btn btn-sm" onclick="${fn}()">🖨️ ${n?`列印勾選的 ${n} 人`:allTxt}</button>`;}
+// 表格最下面的合計列：有勾選就只加勾選的人，沒勾就加全部（2026/12）
+function prSumRow(k,slips,cols,lead,tail){
+  const pick=slips.filter(s=>PRSEL[k].has(s.worker)),use=pick.length?pick:slips;
+  if(!slips.length)return'';
+  return`<tr style="background:${pick.length?'#E3F2FD':'#fafafa'};font-weight:700"><td></td><td style="white-space:nowrap">${pick.length?`勾選 ${pick.length} 人合計`:`全部 ${slips.length} 人合計`}</td>
+    ${cols.map(([f,st])=>`<td class="col-num" style="${st||''}">${f(use)}</td>`).join('')}${'<td></td>'.repeat(tail||1)}</tr>`;
+}
+const prSumTxt=(k,slips)=>{const pick=slips.filter(s=>PRSEL[k].has(s.worker));
+  return pick.length?`　<span style="color:#1565C0;font-weight:600">｜ 勾選 ${pick.length} 人：合計 ${psFmt(pick.reduce((a,s)=>a+s.net,0))}</span>`:'';};
 function prList(k,only,ws){if(only)return[only];const p=prPicked(k,ws);return p.length?p:ws;}
 // 合併：不強制換頁，一個人不被切到兩頁，中間畫剪裁線
 const prCss=k=>PRMERGE[k]?`.page{break-inside:avoid;page-break-inside:avoid;position:relative}
@@ -7727,7 +7737,7 @@ function _psRenderBody(body){
     <div style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap">
       <div><label>應出勤天數（全員共用）</label><input type="number" min="0" step="1" value="${req}" placeholder="${calDays}" ${dis} onchange="psSetRequired(this.value)" style="width:110px">
         <div style="font-size:11px;color:${req?'#E65100':'#888'};margin-top:2px">${req?`已手動輸入（工作日曆：${calDays} 天，清空即恢復）`:`依工作日曆：${calDays} 天`}</div></div>
-      <div style="font-size:13px">${locked?`<span style="color:#C62828">🔒 已鎖定（${(PS.doc.lockedAt||'').slice(0,10)}），顯示的是鎖定時的快照</span>`:'<span style="color:#2E7D32">草稿：修改會自動儲存</span>'}</div>
+      <div style="font-size:13px">${locked?`<span style="color:#C62828">🔒 已鎖定（${(PS.doc.lockedAt||'').slice(0,10)}），顯示的是鎖定時的快照</span>`:'<span style="color:#2E7D32">草稿：修改會自動儲存</span>'}${prSumTxt('ps',slips)}</div>
       <div style="margin-left:auto;display:flex;gap:8px;flex-wrap:wrap">
         ${prBar('ps',ws,'psPrint','列印全部個人月結明細')}
         ${locked?`<button class="btn btn-sm" onclick="psUnlock()">解鎖</button>`:`<button class="btn btn-warn btn-sm" onclick="psLock()">🔒 鎖定本期</button>`}
@@ -7745,6 +7755,8 @@ function _psRenderBody(body){
       <td style="white-space:nowrap"><button class="btn btn-sm" onclick="psToggle('${MAT.esc(s.worker)}')">${PS.open===s.worker?'收合':(locked?'查看':'編輯')}</button>
         <button class="btn btn-sm" onclick="psPrint('${MAT.esc(s.worker)}')">列印</button></td></tr>
       ${PS.open===s.worker?`<tr><td colspan="10" style="background:#fafafa">${psEditor(s,locked)}</td></tr>`:''}`;}).join('')}
+    ${prSumRow('ps',slips,[[a=>''],[a=>psFmt(psSumL(a,'加工金額'))],[a=>psFmt(psSumL(a,'全勤'))],[a=>psFmt(psSumL(a,'耗材費用')),'color:#C62828'],
+      [a=>psFmt(a.reduce((x,s)=>x+s.gross,0))],[a=>psFmt(a.reduce((x,s)=>x+s.net,0))],[a=>`${psFmt(a.reduce((x,s)=>x+(s.bank||0),0))} / ${psFmt(a.reduce((x,s)=>x+(s.cash||0),0))}`]])}
     </tbody></table></div></div>`:'<div class="card" style="color:#aaa">此月份沒有任何出勤、加工或耗材紀錄</div>'}`;
 }
 function psEditor(s,locked){
@@ -8078,7 +8090,7 @@ function tpcRender(){
   if(!slips.length){box.innerHTML='<div class="card" style="color:#aaa">這段期間沒有臨時工的紀錄</div>';return;}
   const tot=slips.reduce((a,s)=>a+s.net,0);
   box.innerHTML=`<div class="card"><div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">
-      <div style="font-size:14px;font-weight:600">${tpMD(R.from)}（${tpWdName(R.from)}）～ ${tpMD(R.to)}（${tpWdName(R.to)}）　<span style="font-weight:400;color:#555;font-size:13px">${slips.length} 人，合計 ${psFmt(tot)}</span></div>
+      <div style="font-size:14px;font-weight:600">${tpMD(R.from)}（${tpWdName(R.from)}）～ ${tpMD(R.to)}（${tpWdName(R.to)}）　<span style="font-weight:400;color:#555;font-size:13px">${slips.length} 人，合計 ${psFmt(tot)}</span>${prSumTxt('tpc',slips)}</div>
       <div style="margin-left:auto;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
         <button class="btn btn-sm" style="background:#E8F5E9;color:#2E7D32;border-color:#A5D6A7" onclick="tpcExport()">↓ 匯出 Excel</button>
         ${prBar('tpc',tws,'tpcPrint','列印全部')}
@@ -8093,6 +8105,7 @@ function tpcRender(){
       <td style="white-space:nowrap"><button class="btn btn-sm" onclick="tpcToggle('${MAT.esc(s.worker)}')">${TPC.open===s.worker?'收合':'明細'}</button>
         <button class="btn btn-sm" onclick="tpcPrint('${MAT.esc(s.worker)}')">列印</button></td></tr>
       ${TPC.open===s.worker?`<tr><td colspan="9" style="background:#fafafa">${tpEditor(s,false,true)}</td></tr>`:''}`;}).join('')}
+    ${prSumRow('tpc',slips,TP_SUMCOLS)}
     </tbody></table></div></div>`;
 }
 window.tpcToggle=w=>{TPC.open=TPC.open===w?null:w;tpcRender();};
@@ -8126,7 +8139,7 @@ function tpRender(){
   const tws=tpWorkers(),slips=tws.map(w=>tpCompute(w));
   const noTemp=!Object.values(EMPINFO.byName||{}).some(x=>x&&x.temp);
   body.innerHTML=`<div class="card"><div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">
-      <div style="font-size:13px">${locked?`<span style="color:#C62828">🔒 已鎖定（${(TP.doc.lockedAt||'').slice(0,10)}），顯示的是鎖定時的快照</span>`:'<span style="color:#2E7D32">草稿：修改會自動儲存</span>'}</div>
+      <div style="font-size:13px">${locked?`<span style="color:#C62828">🔒 已鎖定（${(TP.doc.lockedAt||'').slice(0,10)}），顯示的是鎖定時的快照</span>`:'<span style="color:#2E7D32">草稿：修改會自動儲存</span>'}${prSumTxt('tp',slips)}</div>
       <div style="margin-left:auto;display:flex;gap:8px">
         <button class="btn btn-sm" style="background:#E8F5E9;color:#2E7D32;border-color:#A5D6A7" onclick="tpExport()">↓ 匯出 Excel</button>
         ${prBar('tp',tws,'tpPrint','列印全部')}
@@ -8141,9 +8154,13 @@ function tpRender(){
       <td style="white-space:nowrap"><button class="btn btn-sm" onclick="tpToggle('${MAT.esc(s.worker)}')">${TP.open===s.worker?'收合':(locked?'查看':'明細／編輯')}</button>
         <button class="btn btn-sm" onclick="tpPrint('${MAT.esc(s.worker)}')">列印</button></td></tr>
       ${TP.open===s.worker?`<tr><td colspan="9" style="background:#fafafa">${tpEditor(s,locked)}</td></tr>`:''}`;}).join('')}
+    ${prSumRow('tp',slips,TP_SUMCOLS)}
     </tbody></table></div></div>`:`<div class="card" style="color:#aaa">${noTemp?'還沒有設定臨時工：請到「設定 → 員工薪資資料」按「編輯」，勾選「臨時工」並填日薪、時薪。':'這一期沒有臨時工的出勤、加工或耗材紀錄'}</div>`}`;
 }
 window.tpToggle=w=>{TP.open=TP.open===w?null:w;tpRender();};
+const tpSumL=(arr,k)=>arr.reduce((a,s)=>a+s.lines.filter(l=>l.label.startsWith(k)).reduce((x,l)=>x+l.amount,0),0);
+const TP_SUMCOLS=[[a=>a.reduce((x,s)=>x+s.days.length,0)],[a=>psFmt(tpSumL(a,'計件'))],[a=>psFmt(tpSumL(a,'日薪'))],[a=>psFmt(tpSumL(a,'時薪'))],
+  [a=>psFmt(tpSumL(a,'耗材')+tpSumL(a,DRINK_NAME)),'color:#C62828'],[a=>psFmt(a.reduce((x,s)=>x+s.net,0))]];
 function tpEditor(s,locked,cust){
   const w=MAT.esc(s.worker),dis=locked?'disabled':'',cx=cust?',1':'';
   const rows=s.days.map(d=>`<tr>
