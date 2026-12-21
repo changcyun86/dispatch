@@ -335,8 +335,15 @@ textarea{resize:vertical;min-height:70px}
       <span style="font-size:13px;color:#888;white-space:nowrap">🔍 搜尋：</span>
       <input type="text" id="dispatch-search" placeholder="輸入品名或訂單號搜尋..." style="flex:1;max-width:400px" oninput="onDispatchSearch()">
       <button class="btn btn-sm" onclick="document.getElementById('dispatch-search').value='';onDispatchSearch()">清除</button>
+      <span style="flex:1"></span>
+      <span style="display:inline-flex;border:1px solid #ccc;border-radius:8px;overflow:hidden">
+        <button id="dmode-list" onclick="setDispMode('list')" style="border:none;padding:5px 14px;font-size:13px;cursor:pointer;background:#185FA5;color:#fff;font-weight:600">列表</button>
+        <button id="dmode-cal" onclick="setDispMode('cal')" style="border:none;border-left:1px solid #ccc;padding:5px 14px;font-size:13px;cursor:pointer;background:#fff;color:#555">月曆</button>
+      </span>
+      <button class="btn btn-sm" id="dcal-newtab" onclick="window.open(location.pathname+location.search+'#dcal','_blank')" title="在新分頁開啟派工月曆">↗ 新分頁開啟</button>
     </div>
   </div>
+  <div id="d-cal" style="display:none;margin-bottom:0.75rem"></div>
   <div class="grid2">
     <div class="card">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
@@ -2359,6 +2366,7 @@ window.openShipBatch=function(orderId,entryId){
       <span>這批 <b>${e.need}</b></span><span>已做好 <b style="color:#2E7D32">${Math.min(e.doneCov,e.need)}</b></span><span>已出貨 <b style="color:#185FA5">${e.delivered?'—':e.shipCov}</b></span>
       <span style="padding:0 8px;border-radius:10px;background:${st.bg};color:${st.c};font-weight:600">${st.t}</span>
     </div>
+    ${sbDispatchHtml(o)}
     ${canShip?`
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px">
       <div><label>出貨日期</label><input type="date" id="ship-date" value="${today}"></div>
@@ -2373,6 +2381,185 @@ window.openShipBatch=function(orderId,entryId){
       <a href="javascript:void(0)" onclick="dueDeleteEntry('${o.id}','${e.id}')" style="color:#C62828">刪除這批交期</a>
     </div>`;
   document.getElementById('dispatch-modal').style.display='flex';
+};
+// ══ 派工月曆（2026/12）：訂單放在交期那天，顏色看派工狀態；點訂單＝勾選，用下面同一個派工表單派 ══
+let _dispMode=(()=>{try{return localStorage.getItem('dispMode')==='cal'?'cal':'list';}catch(e){return'list';}})();
+let _dcalMonth='',_dcalUndatedOpen=false;
+window.setDispMode=function(m){
+  _dispMode=m==='cal'?'cal':'list';try{localStorage.setItem('dispMode',_dispMode);}catch(e){}
+  renderDispatchOrders();
+};
+window.dcalMove=function(n){
+  if(!n||!_dcalMonth)_dcalMonth=twToday().slice(0,7);
+  if(n){const[y,m]=_dcalMonth.split('-').map(Number),d=new Date(Date.UTC(y,m-1+n,1));_dcalMonth=d.toISOString().slice(0,7);}
+  dcalRender();
+};
+window.dcalUndated=function(){_dcalUndatedOpen=!_dcalUndatedOpen;dcalRender();};
+window.dcalPick=function(id,done){
+  if(done)return toast('這批已經做完了');
+  toggleDispatchOrder(id);
+};
+window.dcalGoForm=function(){const el=document.getElementById('d-order-info');if(el)el.scrollIntoView({behavior:'smooth',block:'center'});};
+// 一張訂單目前的派工狀態：派給誰（最近一個派工日的人）
+function dcalWorkers(o){
+  const today=twToday();
+  const ds=window.DB.dispatches.filter(d=>d.orderId===o.id||(d.mergedOrderIds&&d.mergedOrderIds.includes(o.id)));
+  if(!ds.length)return{ws:[],date:''};
+  const act=ds.filter(d=>dispWorkDate(d)>=today||multiActiveToday(d));
+  const use=act.length?act:ds;
+  const last=use.map(dispWorkDate).sort().pop();
+  return{ws:[...new Set(use.filter(d=>dispWorkDate(d)===last||multiActiveToday(d)).map(d=>d.worker))],date:last,active:act.length>0};
+}
+function dcalItem(o,e){
+  // e：交期批次（dueCalc 的結果）；沒有交期時 e=null
+  const rep=(o.done||0)+(o.defect||0)+(o.shortage||0);
+  const gap=e?e.gap:Math.max(0,(o.qty||0)-rep);
+  const done=gap<=0;
+  const ip=!done&&isInProgressOrder(o);
+  const w=dcalWorkers(o);
+  const k=done?'done':ip?'ip':'none';
+  return{o,e,gap,k,w,rep};
+}
+function dcalChip(it,kw,today){
+  const{o,e,gap,k,w,rep}=it;
+  const sel=window._selectedOrderIds.has(o.id);
+  const C={none:['#FFEBEE','#C62828'],ip:['#E3F2FD','#1565C0'],done:['#E8F5E9','#2E7D32']}[k];
+  const dim=kw&&!matchOrder(o,kw);
+  const l2=k==='done'?'已做完':k==='ip'?`${w.ws.join('、')}${w.date&&w.date>today?' '+w.date.slice(5)+'起':''}・${rep}/${o.qty}`:(w.ws.length?'要再派・':'未派・')+'缺 '+gap;
+  const tip=`${o.orderno||''} ${o.name}${o.spec?' ('+o.spec+')':''}｜訂單 ${o.qty}・已回報 ${rep}${e?'｜這批交期 '+e.date+' 要 '+e.need:''}${o.note?'｜'+o.note:''}`;
+  return`<div class="dc-chip${sel?' dc-sel':''}" onclick="dcalPick('${o.id}',${k==='done'})" title="${dueEsc(tip)}" style="background:${C[0]};color:${C[1]};${dim?'opacity:.3;':''}${k==='done'?'cursor:default;':''}">
+    <div class="dc-l">${sel?'☑ ':''}${e&&e.to?dueEsc(e.to):''}${dueEsc(o.name)}${e&&e.need?'-'+e.need:''}</div><div class="dc-l dc-l2">${dueEsc(l2)}</div></div>`;
+}
+function dcalRender(){
+  const box=document.getElementById('d-cal');if(!box)return;
+  const on=_dispMode==='cal';
+  box.style.display=on?'':'none';
+  {const l=document.getElementById('d-order-list'),a=document.getElementById('d-due-alert'),ipw=document.getElementById('d-show-inprogress')?.closest('label');
+   if(l)l.style.display=on?'none':'';if(a&&on)a.style.display='none';if(ipw)ipw.style.display=on?'none':'flex';}
+  ['list','cal'].forEach(x=>{const b=document.getElementById('dmode-'+x);if(b){const a=(x==='cal')===on;b.style.background=a?'#185FA5':'#fff';b.style.color=a?'#fff':'#555';b.style.fontWeight=a?'600':'400';}});
+  {const nt=document.getElementById('dcal-newtab');if(nt)nt.style.display=location.hash==='#dcal'?'none':'';}
+  if(!on){box.innerHTML='';return;}
+  if(!_dcalMonth)_dcalMonth=twToday().slice(0,7);
+  const today=twToday(),mon=_dcalMonth,[y,m]=mon.split('-').map(Number),kw=getDispatchKeyword();
+  const byDate=new Map(),undated=[],over=[];
+  for(const o of window.DB.orders){
+    if(o.closed||(o.name||'').trim()===DRINK_NAME)continue;
+    const doc=dueGet(o.id);
+    const rep=(o.done||0)+(o.defect||0)+(o.shortage||0);
+    if(!doc||!(doc.entries||[]).length){if(!(o.qty>0&&rep>=o.qty))undated.push(dcalItem(o,null));continue;}
+    for(const e of dueCalc(o,doc)){
+      if(e.finished||!e.date)continue;
+      const it=dcalItem(o,e);
+      if(e.date<mon+'-01'){if(it.k!=='done'&&mon===today.slice(0,7))over.push(it);continue;}
+      if(e.date.slice(0,7)!==mon)continue;
+      if(!byDate.has(e.date))byDate.set(e.date,[]);byDate.get(e.date).push(it);
+    }
+  }
+  const ord={none:0,ip:1,done:2},srt=(a,b)=>(ord[a.k]-ord[b.k])||calNameCmp(a.o.name,b.o.name);
+  const first=new Date(Date.UTC(y,m-1,1)),startOff=(first.getUTCDay()+6)%7,days=new Date(Date.UTC(y,m,0)).getUTCDate();
+  const cells=[];
+  for(let i=0;i<startOff;i++)cells.push('<div class="dc-cell dc-empty"></div>');
+  for(let d=1;d<=days;d++){
+    const ds=`${mon}-${String(d).padStart(2,'0')}`;
+    const list=(byDate.get(ds)||[]).sort(srt);
+    cells.push(`<div class="dc-cell${ds===today?' dc-today':''}${ds<today?' dc-past':''}"><div class="dc-d"><span class="dc-dn">${d}</span></div>${list.map(it=>dcalChip(it,kw,today)).join('')}</div>`);
+  }
+  while(cells.length%7)cells.push('<div class="dc-cell dc-empty"></div>');
+  const nNone=[...byDate.values()].flat().concat(over).filter(it=>it.k==='none').length;
+  const selN=window._selectedOrderIds.size;
+  const strip=(t,arr,c)=>arr.length?`<div style="margin-bottom:6px;font-size:12px"><div style="font-weight:600;color:${c};margin-bottom:3px">${t}（${arr.length}）</div><div style="display:flex;flex-wrap:wrap;gap:4px">${arr.sort(srt).map(it=>`<div style="width:150px">${dcalChip(it,kw,today)}</div>`).join('')}</div></div>`:'';
+  box.innerHTML=`<style>
+    .dc-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:1px;background:#e0e0e0;border:1px solid #e0e0e0;border-radius:8px;overflow:hidden}
+    .dc-h{background:#fafafa;text-align:center;font-size:12px;color:#888;padding:6px 0}
+    .dc-cell{background:#fff;min-height:80px;padding:4px}.dc-empty{background:#fafafa}.dc-today{background:#F3F8FF}.dc-past .dc-dn{color:#bbb}
+    .dc-d{font-size:12px;color:#666;margin-bottom:3px;text-align:center}
+    .dc-dn{display:inline-block;min-width:22px}.dc-today .dc-dn{color:#fff;background:#185FA5;border-radius:10px}
+    .dc-chip{font-size:11px;padding:2px 5px;border-radius:4px;margin-bottom:2px;cursor:pointer;font-weight:600;border:2px solid transparent}
+    .dc-sel{border-color:#185FA5;box-shadow:0 0 0 1px #fff inset}
+    .dc-l{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.dc-l2{font-size:10px;font-weight:400}
+  </style>
+  <div class="card" style="padding:0.75rem 1.25rem">
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px">
+      <button class="btn btn-sm" onclick="dcalMove(-1)">‹</button><strong style="font-size:15px;min-width:110px;text-align:center">${y} 年 ${m} 月</strong><button class="btn btn-sm" onclick="dcalMove(1)">›</button>
+      <button class="btn btn-sm" onclick="dcalMove(0)">今天</button>
+      ${nNone?`<span style="color:#C62828;font-size:12px;font-weight:600">未派 ${nNone} 批</span>`:''}
+      <span style="flex:1"></span>
+      <span style="font-size:11px;display:flex;gap:6px">
+        <span style="padding:1px 6px;border-radius:4px;background:#FFEBEE;color:#C62828">未派</span><span style="padding:1px 6px;border-radius:4px;background:#E3F2FD;color:#1565C0">派工中</span><span style="padding:1px 6px;border-radius:4px;background:#E8F5E9;color:#2E7D32">已做完</span></span>
+      ${selN?`<button class="btn btn-primary btn-sm" onclick="dcalGoForm()">已選 ${selN} 張 → 派工</button>`:''}
+    </div>
+    ${strip('⚠ 之前月份逾期還沒做完',over,'#C62828')}
+    ${undated.length?`<div style="margin-bottom:6px;font-size:12px"><a href="javascript:void(0)" onclick="dcalUndated()" style="color:#555">${_dcalUndatedOpen?'▼':'▶'} 沒有交期的訂單（${undated.length}）</a>${_dcalUndatedOpen?`<div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:3px">${undated.sort(srt).map(it=>`<div style="width:150px">${dcalChip(it,kw,today)}</div>`).join('')}</div>`:''}</div>`:''}
+    <div class="dc-grid">${[...'一二三四五六日'].map(w=>`<div class="dc-h">週${w}</div>`).join('')}${cells.join('')}</div>
+    <div style="font-size:11px;color:#888;margin-top:6px">訂單放在交期那天（品名-這批數量；第二行是派給誰、進度）。點一下＝勾選，可勾多張，再到下面選員工派工。交期在「出貨管理」設定。</div>
+  </div>`;
+}
+// ══ 出貨月曆直接派工（2026/12）：在出貨視窗勾員工、選數量方式，按「派工」→ 用派工頁同一套流程建立（提醒、合併都一樣）══
+function sbDispatchHtml(o){
+  const left=Math.max(0,(o.qty||0)-((o.done||0)+(o.defect||0)+(o.shortage||0)));
+  if(o.closed||!left||(o.name||'').trim()===DRINK_NAME)return'';
+  const today=twToday();
+  // 目前派給誰（今天以後、還沒回報的）
+  const cur=window.DB.dispatches.filter(d=>d.orderId===o.id&&dispWorkDate(d)>=today);
+  const curTxt=cur.length?[...new Set(cur.map(d=>d.worker))].map(w=>{const ds=cur.filter(d=>d.worker===w),r=ds.reduce((a,d)=>a+(d.doneQty||0)+(d.defectQty||0)+(d.shortageQty||0),0);
+    return`${dueEsc(w)}${r?' '+r:''}`;}).join('、'):'';
+  if(orderSteps(o))return`<div style="font-size:12px;color:#888;margin-bottom:10px;padding:6px 10px;background:#F6F3FC;border-radius:8px">📋 這個品名有分工序，請到「派工」頁選工序再派${curTxt?`　｜　目前派給：${curTxt}`:''}</div>`;
+  const L='display:inline-flex;align-items:center;gap:4px;margin:0;cursor:pointer;font-size:13px;font-weight:400';
+  return`<details id="sbd" style="margin-bottom:12px;border:1.5px solid #90CAF9;border-radius:8px;padding:6px 10px;background:#F5FAFF">
+    <summary style="cursor:pointer;font-weight:600;color:#185FA5;font-size:14px">📋 派工　<span style="font-weight:400;color:#555;font-size:12px">還沒做 ${left}${curTxt?`　｜　目前派給：${curTxt}`:''}</span></summary>
+    <div style="margin-top:8px">
+      <div style="display:flex;gap:6px;flex-wrap:wrap;max-height:150px;overflow:auto">
+        ${window.DB.employees.map(w=>`<label style="${L};border:1px solid #ddd;border-radius:6px;padding:3px 8px;background:#fff"><input type="checkbox" class="sbd-w" value="${dueEsc(w)}" style="width:auto;margin:0"> ${dueEsc(w)}${empIsTemp(w)?'<span style="font-size:10px;color:#E65100">臨</span>':''}</label>`).join('')}
+      </div>
+      <div style="display:flex;flex-direction:column;gap:4px;margin-top:8px">
+        <label style="${L}"><input type="radio" name="sbd-qm" value="team" checked style="width:auto;margin:0"> 大家一起做完剩餘（不用填）</label>
+        <label style="${L}"><input type="radio" name="sbd-qm" value="goal" style="width:auto;margin:0"> 大家一起做到 <input type="number" id="sbd-goal" min="1" style="width:80px;margin:0;padding:2px 6px" onfocus="document.querySelector('input[name=sbd-qm][value=goal]').checked=true"> 支就換下一張</label>
+        <label style="${L}"><input type="radio" name="sbd-qm" value="each" style="width:auto;margin:0"> 每人各做 <input type="number" id="sbd-each" min="1" style="width:80px;margin:0;padding:2px 6px" onfocus="document.querySelector('input[name=sbd-qm][value=each]').checked=true"> 支</label>
+      </div>
+      <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:8px">
+        <label style="${L}">生效日期 <input type="date" id="sbd-date" value="${today}" style="width:auto;margin:0"></label>
+        <label style="${L}"><input type="checkbox" id="sbd-free" style="width:auto;margin:0"> 不用依序</label>
+        <button class="btn btn-primary btn-sm" style="margin-left:auto" onclick="sbDispatch('${o.id}')">派工</button>
+      </div>
+      ${cur.some(d=>dispWorkDate(d)===today)?'<div style="font-size:11px;color:#E65100;margin-top:4px">這張今天已經在做：今天要加人請到訂單明細用「加派員工」，或把生效日期改成明天以後</div>':''}
+      <div style="font-size:11px;color:#888;margin-top:4px">其他設定（多日、時間、備註、工序）請到「派工」頁。派工頁正在選的訂單會被清掉。</div>
+    </div></details>`;
+}
+let _sbdBusy=false;
+window.sbDispatch=async function(orderId){
+  if(_sbdBusy)return;
+  const ws=[...document.querySelectorAll('.sbd-w:checked')].map(c=>c.value);
+  if(!ws.length)return alert('請勾選要派的員工');
+  const m=(document.querySelector('input[name="sbd-qm"]:checked')||{}).value||'team';
+  const n=parseInt(document.getElementById(m==='goal'?'sbd-goal':'sbd-each')?.value)||0;
+  if(m!=='team'&&!(n>=1))return alert('請填數量');
+  const date=document.getElementById('sbd-date').value||twToday();
+  const free=document.getElementById('sbd-free').checked;
+  // 用派工頁的表單跑同一套 createDispatch（驗證、同品名提醒、合併都一樣）
+  try{renderDispatchWorkers();}catch(e){}
+  const cont=document.getElementById('d-worker-checks');if(!cont)return alert('派工表單還沒準備好，請稍後再試');
+  cont.querySelectorAll('input').forEach(c=>c.checked=false);
+  for(const w of ws){let c=[...cont.querySelectorAll('input')].find(x=>x.value===w);
+    if(!c){c=document.createElement('input');c.type='checkbox';c.value=w;c.style.display='none';cont.appendChild(c);} // 被「正職／臨時工」篩選藏起來的人
+    c.checked=true;}
+  document.querySelectorAll('input[name="d-qm"]').forEach(r=>r.checked=r.value===m);
+  ['d-each-qty','d-total-qty','d-goal-qty'].forEach(id=>{const e=document.getElementById(id);if(e)e.value='';});
+  if(m==='each')document.getElementById('d-each-qty').value=n;
+  if(m==='goal')document.getElementById('d-goal-qty').value=n;
+  document.getElementById('d-effective-date').value=date;
+  {const fo=document.getElementById('d-free-order');if(fo)fo.checked=free;}
+  {const md=document.getElementById('d-multiday');if(md)md.checked=false;}
+  {const pv=document.getElementById('d-preview');if(pv)pv.checked=false;}
+  {const um=document.getElementById('d-until-must');if(um)um.checked=false;}
+  try{dUntilInit();}catch(e){}
+  document.getElementById('d-note').value='';
+  window._selectedOrderIds=new Set([orderId]);window._boxRemovedIds=new Set();window._grpOrder=[];window._grpPrioOn=false;window._grpStep={};
+  _sbdBusy=true;
+  try{await createDispatch();}catch(e){console.error(e);}
+  _sbdBusy=false;
+  // createDispatch 成功後會清空已選訂單；沒派出去（被擋下或取消）就還在 → 留在視窗
+  if(!window._selectedOrderIds.has(orderId)){closeModal();toast(`已派工：${ws.join('、')}`);try{renderShipping();}catch(e){}}
+  else{window._selectedOrderIds=new Set();try{renderDispatchOrders();}catch(e){}}
 };
 // 訂單備註：有改才寫入（只更新 note 欄位）
 window.shipBatchSaveNote=async function(orderId,showToast){
@@ -2728,6 +2915,9 @@ window.calShowShipLog=function(date){setShipMode('log');shipLogDate(date);};
 // 以新分頁開啟月曆：網址加 #cal，新分頁登入後直接進到出貨管理的月曆（同一個瀏覽器的登入狀態會帶過去）
 window.openCalWindow=function(){window.open(location.pathname+location.search+'#cal','_blank');};
 window._afterLogin=function(){
+  if(location.hash==='#dcal'){
+    try{sw('dispatch');setDispMode('cal');document.title='派工月曆 - 派工系統';}catch(e){console.warn(e);}
+  }
   if(location.hash==='#cal'){
     try{sw('shipping');setShipMode('cal');document.title='出貨月曆 - 派工系統';}catch(e){console.warn(e);}
   }
@@ -4020,6 +4210,7 @@ function isOrderAllReportedButIncomplete(o){
   return allReported;
 }
 function renderDispatchOrders(){
+  try{dcalRender();}catch(e){console.error(e);}
   const el=document.getElementById('d-order-list');if(!el)return;
   const kw=getDispatchKeyword();
   const showIP=!!document.getElementById('d-show-inprogress')?.checked;
@@ -4039,7 +4230,7 @@ function renderDispatchOrders(){
   });
   // 交期：有缺口的依最早交期排前面（同順位維持收單日期順序）
   {const k=new Map(pendingOrders.map(o=>[o.id,dueSortKey(o)]));pendingOrders.sort((a,b)=>k.get(a.id).localeCompare(k.get(b.id)));}
-  renderDueAlert(new Set(pendingOrders.map(o=>o.id)));
+  if(_dispMode!=='cal')renderDueAlert(new Set(pendingOrders.map(o=>o.id)));
   if(!pendingOrders.length){
     el.innerHTML=`<div style="padding:12px;color:#aaa;font-size:13px;text-align:center">${kw?`無符合「${kw}」的待派工訂單`:'目前無待派工訂單'}</div>`;
     updateSelectedInfo();
