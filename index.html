@@ -4486,16 +4486,33 @@ window.createDispatch=async function(){
     if(!groups[key])groups[key]={name:o.name,spec:o.spec||'',price:o.price||0,orders:[],steps:orderSteps(o),step:grpStepOf(key,o)};
     groups[key].orders.push(o);
   });
+  // 2026/12：同品名但規格／單價不同（例：MM-P002018 與 MM-P002018 #40+手工具）→ 問要不要併成一張卡片
+  {const byName={};
+   for(const [k,g] of Object.entries(groups)){if(g.steps)continue;(byName[g.name]=byName[g.name]||[]).push(k);}
+   const multi=Object.values(byName).filter(ks=>ks.length>1);
+   if(multi.length){
+     const lines=multi.map(ks=>ks.map(k=>{const g=groups[k];return`・${g.name}${g.spec?'（'+g.spec+'）':'（沒有規格）'}　$${g.price}　${g.orders.map(o=>o.orderno||o.id).join('、')}`;}).join('\n')).join('\n\n');
+     if(confirm(`以下訂單品名相同，但規格或單價不同：\n\n${lines}\n\n是同一種加工嗎？\n按「確定」：併成一張卡片，員工一次回報，數量從最早的訂單開始分配（薪資照各訂單單價）\n按「取消」：分開成不同卡片`)){
+       for(const ks of multi){
+         const first=k=>groups[k].orders.map(o=>o.date||'').sort()[0]||'';
+         const [k0,...rest]=[...ks].sort((a,b)=>first(a).localeCompare(first(b)));
+         const g0=groups[k0];
+         for(const k of rest){g0.orders.push(...groups[k].orders);delete groups[k];}
+         g0.orders.sort((a,b)=>(a.date||'').localeCompare(b.date||''));
+         g0.spec='';g0.mixSpec=true;
+       }
+     }
+   }}
   // 2026/12：同一個人、同一天、同品名已經有還沒回報的工單 → 提醒；可以併進原本那組（員工手機只有一張卡片）
   const mergeTo={}; // `${gkey}|${worker}` → 原本那組的 batchId
   {const rep=d=>(d.doneQty||0)+(d.defectQty||0)+(d.shortageQty||0);
    const hits=[];
    for(const [gkey,g] of Object.entries(groups))for(const w of selectedWorkers){
-     const ex=window.DB.dispatches.filter(d=>d.worker===w&&dispWorkDate(d)===effectiveDate&&(d.orderName||'')===g.name&&(d.orderSpec||'')===g.spec
+     const ex=window.DB.dispatches.filter(d=>d.worker===w&&dispWorkDate(d)===effectiveDate&&(d.orderName||'')===g.name // 2026/12：同品名就提醒（規格不同也是同一種加工）
        &&dStep(d)===(g.step||0)&&!rep(d)&&!d.groupReportedAt&&!d.noReportOk&&!d.forceHidden);
      if(ex.length)hits.push({gkey,g,w,ex});}
    if(hits.length){
-     const lines=hits.map(h=>`・${h.w}：${h.g.name}${h.g.spec?' '+h.g.spec:''}（${[...new Set(h.ex.map(d=>d.orderNo||d.orderId))].join('、')}）`).join('\n');
+     const lines=hits.map(h=>`・${h.w}：${h.g.name}（${[...new Set(h.ex.map(d=>(d.orderNo||d.orderId)+(d.orderSpec?' '+d.orderSpec:'')))].join('、')}）→ 這次：${[...new Set(h.g.orders.map(o=>(o.orderno||o.id)+(o.spec?' '+o.spec:'')))].join('、')}`).join('\n');
      const day=effectiveDate===toTW(new Date().toISOString(),false)?'今天':effectiveDate;
      // 可以合併：這次是「大家一起做完剩餘」，原本那組也是（沒有每人數量／目標數）
      const canMerge=qm.m==='team'&&!multiDay&&hits.every(h=>h.ex.every(d=>d.qtyMode!=='each'&&!d.groupQty&&!d.teamGoal&&!d.multiDay));
